@@ -1,0 +1,545 @@
+import Dexie, { type Table } from 'dexie'
+import type {
+  AppSettings,
+  Equipment,
+  Exercise,
+  HydratedWorkout,
+  HydratedWorkoutExercise,
+  MuscleGroup,
+  PRData,
+  Routine,
+  RoutineExercise,
+  SetType,
+  Workout,
+  WorkoutExercise,
+  WorkoutSet,
+} from '../types'
+import { SEED_EXERCISES, SEED_ROUTINES } from './seed'
+
+class AtlaslyftDB extends Dexie {
+  exercises!: Table<Exercise, number>
+  workouts!: Table<Workout, number>
+  workoutExercises!: Table<WorkoutExercise, number>
+  sets!: Table<WorkoutSet, number>
+  routines!: Table<Routine, number>
+  settings!: Table<AppSettings, string>
+
+  constructor() {
+    super('AtlaslyftDB')
+    this.version(1).stores({
+      exercises: '++id, name, primaryMuscle, equipment, isCustom',
+      workouts: '++id, status, routineId, startedAt, finishedAt',
+      workoutExercises: '++id, workoutId, exerciseId, order',
+      sets: '++id, workoutExerciseId, order, completed',
+      routines: '++id, name, isPreset, updatedAt',
+      settings: 'key',
+    })
+  }
+}
+
+export const db = new AtlaslyftDB()
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  key: 'preferences',
+  unit: 'kg',
+  defaultRestSeconds: 90,
+}
+
+let seedPromise: Promise<void> | null = null
+
+/**
+ * Idempotently seeds starter exercises, preset routines, and default settings.
+ */
+export async function ensureSeeded(): Promise<void> {
+  if (seedPromise) return seedPromise
+  seedPromise = (async () => {
+    const existingSettings = await db.settings.get('preferences')
+    if (!existingSettings) {
+      await db.settings.put(DEFAULT_SETTINGS)
+    }
+
+    const exerciseCount = await db.exercises.count()
+    const now = Date.now()
+    if (exerciseCount === 0) {
+      await db.exercises.bulkAdd(
+        SEED_EXERCISES.map((ex) => ({
+          ...ex,
+          isCustom: false,
+          createdAt: now,
+        })),
+      )
+    }
+
+    const routineCount = await db.routines.count()
+    if (routineCount === 0) {
+      const allExercises = await db.exercises.toArray()
+      const byName = new Map(allExercises.map((e) => [e.name.toLowerCase(), e.id!]))
+      const routinesToAdd: Omit<Routine, 'id'>[] = []
+
+      for (const r of SEED_ROUTINES) {
+        const exercises: RoutineExercise[] = []
+        r.exercises.forEach((item, idx) => {
+          const exerciseId = byName.get(item.name.toLowerCase())
+          if (exerciseId != null) {
+            exercises.push({
+              exerciseId,
+              order: idx,
+              targetSets: item.targetSets,
+              targetReps: item.targetReps,
+              restSeconds: item.restSeconds,
+            })
+          }
+        })
+        if (exercises.length > 0) {
+          routinesToAdd.push({
+            name: r.name,
+            description: r.description,
+            isPreset: true,
+            exercises,
+            createdAt: now,
+            updatedAt: now,
+          })
+        }
+      }
+
+      if (routinesToAdd.length > 0) {
+        await db.routines.bulkAdd(routinesToAdd)
+      }
+    }
+  })()
+
+  try {
+    await seedPromise
+  } finally {
+    seedPromise = null
+  }
+}
+
+export async function getSettings(): Promise<AppSettings> {
+  const s = await db.settings.get('preferences')
+  return s ?? DEFAULT_SETTINGS
+}
+
+export async function updateSettings(patch: Partial<Omit<AppSettings, 'key'>>): Promise<AppSettings> {
+  const current = await getSettings()
+  const next: AppSettings = { ...current, ...patch, key: 'preferences' }
+  await db.settings.put(next)
+  return next
+}
+
+export function deletedExerciseFallback(id: number): Exercise {
+  return {
+    id,
+    name: 'Deleted Exercise',
+    primaryMuscle: 'other',
+    equipment: 'other',
+    isCustom: true,
+    createdAt: 0,
+  }
+}
+
+export async function createCustomExercise(input: {
+  name: string
+  primaryMuscle: MuscleGroup
+  equipment: Equipment
+}): Promise<Exercise> {
+  const trimmed = input.name.trim()
+  const existing = await db.exercises.where('name').equalsIgnoreCase(trimmed).first()
+  if (existing) return existing
+  const id = await db.exercises.add({
+    name: trimmed,
+    primaryMuscle: input.primaryMuscle,
+    equipment: input.equipment,
+    isCustom: true,
+    createdAt: Date.now(),
+  })
+  return (await db.exercises.get(id))!
+}
+
+// ── Workout Lifecycle ─────────────────────────────────────────────────────────
+
+export async function getActiveWorkout(): Promise<Workout | undefined> {
+  return db.workouts.where('status').equals('active').first()
+}
+
+export async function startEmptyWorkout(name = 'Workout'): Promise<Workout> {
+  const existing = await getActiveWorkout()
+  if (existing) return existing
+  const id = await db.workouts.add({
+    name,
+    status: 'active',
+    routineId: null,
+    startedAt: Date.now(),
+    finishedAt: null,
+  })
+  return (await db.workouts.get(id))!
+}
+
+export async function startWorkoutFromRoutine(routineId: number): Promise<Workout> {
+  const existing = await getActiveWorkout()
+  if (existing) return existing
+
+  const routine = await db.routines.get(routineId)
+  if (!routine) throw new Error('Routine not found')
+
+  const workoutId = await db.transaction(
+    'rw',
+    [db.workouts, db.workoutExercises, db.sets],
+    async () => {
+      const wId = await db.workouts.add({
+        name: routine.name,
+        status: 'active',
+        routineId: routine.id!,
+        startedAt: Date.now(),
+        finishedAt: null,
+      })
+
+      const sorted = [...routine.exercises].sort((a, b) => a.order - b.order)
+      for (let i = 0; i < sorted.length; i++) {
+        const re = sorted[i]
+        const weId = await db.workoutExercises.add({
+          workoutId: wId,
+          exerciseId: re.exerciseId,
+          order: i,
+          restSeconds: re.restSeconds,
+          notes: '',
+        })
+        const setCount = Math.max(1, re.targetSets)
+        const setsToCreate: Omit<WorkoutSet, 'id'>[] = []
+        for (let s = 0; s < setCount; s++) {
+          setsToCreate.push({
+            workoutExerciseId: weId,
+            order: s,
+            type: 'normal',
+            weight: null,
+            reps: null,
+            rpe: null,
+            completed: false,
+            completedAt: null,
+          })
+        }
+        await db.sets.bulkAdd(setsToCreate)
+      }
+
+      return wId
+    },
+  )
+
+  return (await db.workouts.get(workoutId))!
+}
+
+export async function finishWorkout(workoutId: number): Promise<void> {
+  await db.workouts.update(workoutId, {
+    status: 'completed',
+    finishedAt: Date.now(),
+  })
+}
+
+export async function discardWorkout(workoutId: number): Promise<void> {
+  await db.transaction('rw', [db.workouts, db.workoutExercises, db.sets], async () => {
+    const wes = await db.workoutExercises.where('workoutId').equals(workoutId).toArray()
+    const weIds = wes.map((we) => we.id!).filter(Boolean)
+    if (weIds.length > 0) {
+      await db.sets.where('workoutExerciseId').anyOf(weIds).delete()
+    }
+    await db.workoutExercises.where('workoutId').equals(workoutId).delete()
+    await db.workouts.delete(workoutId)
+  })
+}
+
+// ── Workout Exercises & Sets ──────────────────────────────────────────────────
+
+export async function addExerciseToWorkout(
+  workoutId: number,
+  exerciseId: number,
+  initialSets = 1,
+): Promise<WorkoutExercise> {
+  const settings = await getSettings()
+  const count = await db.workoutExercises.where('workoutId').equals(workoutId).count()
+  const weId = await db.workoutExercises.add({
+    workoutId,
+    exerciseId,
+    order: count,
+    restSeconds: settings.defaultRestSeconds,
+    notes: '',
+  })
+  const setsToCreate: Omit<WorkoutSet, 'id'>[] = []
+  for (let i = 0; i < initialSets; i++) {
+    setsToCreate.push({
+      workoutExerciseId: weId,
+      order: i,
+      type: 'normal',
+      weight: null,
+      reps: null,
+      rpe: null,
+      completed: false,
+      completedAt: null,
+    })
+  }
+  if (setsToCreate.length > 0) {
+    await db.sets.bulkAdd(setsToCreate)
+  }
+  return (await db.workoutExercises.get(weId))!
+}
+
+export async function removeWorkoutExercise(workoutExerciseId: number): Promise<void> {
+  await db.transaction('rw', [db.workoutExercises, db.sets], async () => {
+    await db.sets.where('workoutExerciseId').equals(workoutExerciseId).delete()
+    await db.workoutExercises.delete(workoutExerciseId)
+  })
+}
+
+export async function updateWorkoutExercise(
+  workoutExerciseId: number,
+  patch: Partial<Pick<WorkoutExercise, 'notes' | 'restSeconds'>>,
+): Promise<void> {
+  const sanitized = { ...patch }
+  if (typeof sanitized.notes === 'string') {
+    sanitized.notes = sanitized.notes.slice(0, 160)
+  }
+  await db.workoutExercises.update(workoutExerciseId, sanitized)
+}
+
+export async function addSetToExercise(
+  workoutExerciseId: number,
+  type: SetType = 'normal',
+): Promise<number> {
+  const existing = await db.sets
+    .where('workoutExerciseId')
+    .equals(workoutExerciseId)
+    .sortBy('order')
+  const last = existing[existing.length - 1]
+  return db.sets.add({
+    workoutExerciseId,
+    order: existing.length,
+    type,
+    weight: last?.weight ?? null,
+    reps: last?.reps ?? null,
+    rpe: null,
+    completed: false,
+    completedAt: null,
+  })
+}
+
+export async function updateSet(
+  setId: number,
+  patch: Partial<Omit<WorkoutSet, 'id' | 'workoutExerciseId'>>,
+): Promise<void> {
+  const next = { ...patch }
+  if (next.completed === true && next.completedAt === undefined) {
+    next.completedAt = Date.now()
+  } else if (next.completed === false) {
+    next.completedAt = null
+  }
+  await db.sets.update(setId, next)
+}
+
+export async function deleteSetAndReorder(setId: number): Promise<void> {
+  const target = await db.sets.get(setId)
+  if (!target) return
+  await db.transaction('rw', db.sets, async () => {
+    await db.sets.delete(setId)
+    const remaining = await db.sets
+      .where('workoutExerciseId')
+      .equals(target.workoutExerciseId)
+      .sortBy('order')
+    await Promise.all(
+      remaining.map((s, idx) =>
+        s.order !== idx ? db.sets.update(s.id!, { order: idx }) : Promise.resolve(0),
+      ),
+    )
+  })
+}
+
+// ── Previous Performance & Hydration ──────────────────────────────────────────
+
+export async function getPreviousExerciseSets(
+  exerciseId: number,
+  beforeStartedAt: number,
+): Promise<WorkoutSet[]> {
+  const completedWorkouts = await db.workouts
+    .where('status')
+    .equals('completed')
+    .and((w) => w.startedAt < beforeStartedAt)
+    .toArray()
+
+  if (completedWorkouts.length === 0) return []
+  completedWorkouts.sort((a, b) => b.startedAt - a.startedAt)
+
+  const wes = await db.workoutExercises.where('exerciseId').equals(exerciseId).toArray()
+  const weByWorkout = new Map(wes.map((we) => [we.workoutId, we]))
+
+  for (const w of completedWorkouts) {
+    const we = weByWorkout.get(w.id!)
+    if (!we) continue
+    const sets = await db.sets.where('workoutExerciseId').equals(we.id!).sortBy('order')
+    const completedSets = sets.filter((s) => s.completed)
+    if (completedSets.length > 0) return sets
+  }
+
+  return []
+}
+
+export async function hydrateWorkout(workout: Workout): Promise<HydratedWorkout> {
+  const wes = await db.workoutExercises
+    .where('workoutId')
+    .equals(workout.id!)
+    .sortBy('order')
+  if (wes.length === 0) return { ...workout, exercises: [] }
+
+  const exIds = [...new Set(wes.map((we) => we.exerciseId))]
+  const weIds = wes.map((we) => we.id!).filter(Boolean)
+
+  const [exList, allSets, prevLists] = await Promise.all([
+    db.exercises.bulkGet(exIds),
+    db.sets.where('workoutExerciseId').anyOf(weIds).toArray(),
+    Promise.all(wes.map((we) => getPreviousExerciseSets(we.exerciseId, workout.startedAt))),
+  ])
+
+  const exMap = new Map<number, Exercise>()
+  for (const ex of exList) {
+    if (ex?.id != null) exMap.set(ex.id, ex)
+  }
+
+  const setsByWe = new Map<number, WorkoutSet[]>()
+  for (const s of allSets) {
+    const arr = setsByWe.get(s.workoutExerciseId)
+    if (arr) arr.push(s)
+    else setsByWe.set(s.workoutExerciseId, [s])
+  }
+
+  const exercises: HydratedWorkoutExercise[] = wes.map((we, idx) => ({
+    ...we,
+    exercise: exMap.get(we.exerciseId) ?? deletedExerciseFallback(we.exerciseId),
+    sets: (setsByWe.get(we.id!) ?? []).sort((a, b) => a.order - b.order),
+    previousSets: prevLists[idx] ?? [],
+  }))
+
+  return { ...workout, exercises }
+}
+
+// ── Analytics & Calculations ──────────────────────────────────────────────────
+
+export function calcE1RM(weight: number, reps: number): number {
+  if (reps <= 0 || weight <= 0) return 0
+  if (reps === 1) return weight
+  return Math.round(weight * (1 + reps / 30) * 10) / 10
+}
+
+export function calcSetVolume(set: Pick<WorkoutSet, 'weight' | 'reps' | 'completed'>): number {
+  if (!set.completed) return 0
+  return (set.weight ?? 0) * (set.reps ?? 0)
+}
+
+export function calcWorkoutCompletion(exercises: HydratedWorkoutExercise[]): {
+  completedSets: number
+  totalSets: number
+  percent: number
+} {
+  let completedSets = 0
+  let totalSets = 0
+  for (const ex of exercises) {
+    for (const s of ex.sets) {
+      totalSets++
+      if (s.completed) completedSets++
+    }
+  }
+  const percent = totalSets > 0 ? Math.round((completedSets / totalSets) * 100) : 0
+  return { completedSets, totalSets, percent }
+}
+
+export function calcAverageWorkingRPE(sets: WorkoutSet[]): number | null {
+  const working = sets.filter(
+    (s) => s.completed && s.type !== 'warmup' && s.rpe != null && s.rpe > 0,
+  )
+  if (working.length === 0) return null
+  const sum = working.reduce((acc, s) => acc + (s.rpe ?? 0), 0)
+  return Math.round((sum / working.length) * 10) / 10
+}
+
+export async function getExerciseHistory(
+  exerciseId: number,
+  limit = 30,
+): Promise<Array<{ workout: Workout; sets: WorkoutSet[] }>> {
+  const wes = await db.workoutExercises.where('exerciseId').equals(exerciseId).toArray()
+  if (wes.length === 0) return []
+
+  const wIds = [...new Set(wes.map((we) => we.workoutId))]
+  const weIds = wes.map((we) => we.id!).filter(Boolean)
+
+  const [workouts, allSets] = await Promise.all([
+    db.workouts.bulkGet(wIds),
+    db.sets.where('workoutExerciseId').anyOf(weIds).toArray(),
+  ])
+
+  const wMap = new Map<number, Workout>()
+  for (const w of workouts) {
+    if (w?.id != null && w.status === 'completed') wMap.set(w.id, w)
+  }
+
+  const setsByWe = new Map<number, WorkoutSet[]>()
+  for (const s of allSets) {
+    if (!s.completed) continue
+    const arr = setsByWe.get(s.workoutExerciseId)
+    if (arr) arr.push(s)
+    else setsByWe.set(s.workoutExerciseId, [s])
+  }
+
+  const result: Array<{ workout: Workout; sets: WorkoutSet[] }> = []
+  for (const we of wes) {
+    const workout = wMap.get(we.workoutId)
+    const sets = (setsByWe.get(we.id!) ?? []).sort((a, b) => a.order - b.order)
+    if (workout && sets.length > 0) result.push({ workout, sets })
+  }
+
+  result.sort((a, b) => b.workout.startedAt - a.workout.startedAt)
+  return result.slice(0, limit)
+}
+
+export async function getPR(exerciseId: number): Promise<PRData> {
+  const history = await getExerciseHistory(exerciseId, 100)
+  let bestWeight = 0
+  let bestVolume = 0
+  let bestE1RM = 0
+
+  for (const { sets } of history) {
+    for (const s of sets) {
+      const w = s.weight ?? 0
+      const r = s.reps ?? 0
+      if (w > bestWeight) bestWeight = w
+      const vol = w * r
+      if (vol > bestVolume) bestVolume = vol
+      const e1rm = calcE1RM(w, r)
+      if (e1rm > bestE1RM) bestE1RM = e1rm
+    }
+  }
+  return { bestWeight, bestVolume, bestE1RM }
+}
+
+export async function exportAllData() {
+  const [exercises, workouts, workoutExercises, sets, routines, settings] = await Promise.all([
+    db.exercises.toArray(),
+    db.workouts.toArray(),
+    db.workoutExercises.toArray(),
+    db.sets.toArray(),
+    db.routines.toArray(),
+    db.settings.toArray(),
+  ])
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    exercises,
+    workouts,
+    workoutExercises,
+    sets,
+    routines,
+    settings,
+  }
+}
+
+export function getLocalDateString(d = new Date()): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
