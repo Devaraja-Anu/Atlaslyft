@@ -76,7 +76,7 @@ export const EQUIPMENT_LABELS: Record<Equipment, string> = {
 export const EQUIPMENT_LIST: Equipment[] = Object.keys(EQUIPMENT_LABELS) as Equipment[]
 
 export const SET_TYPE_META: Record<SetType, { label: string; short: string; colorClass: string }> = {
-  normal: { label: 'Normal', short: '', colorClass: 'text-[--text]' },
+  normal: { label: 'Normal', short: '', colorClass: 'text-(--text)' },
   warmup: { label: 'Warmup', short: 'W', colorClass: 'text-amber-400' },
   drop: { label: 'Drop Set', short: 'D', colorClass: 'text-sky-400' },
   failure: { label: 'Failure', short: 'F', colorClass: 'text-rose-400' },

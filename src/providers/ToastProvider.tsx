@@ -29,7 +29,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               initial={{ opacity: 0, y: -12, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -12, scale: 0.96 }}
-              className="bg-[--surface2] border border-[--border] text-[--text] text-sm font-medium px-4 py-2.5 rounded-xl shadow-xl text-center"
+              className="bg-(--surface2) border border-(--border) border-l-[3px] border-l-(--accent) text-(--text) font-mono text-xs uppercase tracking-wider px-4 py-2.5 chamfer-tl-sm shadow-xl text-center"
             >
               {t.message}
             </motion.div>

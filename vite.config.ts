@@ -14,8 +14,8 @@ export default defineConfig({
         name: 'Atlaslyft',
         short_name: 'Atlaslyft',
         description: 'Offline-first strength & workout tracker',
-        theme_color: '#080810',
-        background_color: '#080810',
+        theme_color: '#131415',
+        background_color: '#131415',
         display: 'standalone',
         icons: [
           {

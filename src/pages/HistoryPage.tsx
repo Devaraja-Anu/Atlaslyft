@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { format } from 'date-fns'
+import { AnimatePresence, motion } from 'framer-motion'
 import { Calendar, ChevronDown, ChevronUp, Clock, Dumbbell } from 'lucide-react'
 import {
   calcAverageWorkingRPE,
@@ -9,7 +10,7 @@ import {
   deletedExerciseFallback,
   getSettings,
 } from '../db/db'
-import { Card, EmptyState } from '../components/ui'
+import { Card, EmptyState, TelemetryHeader } from '../components/ui'
 import type { Exercise, HydratedWorkout, HydratedWorkoutExercise, WorkoutSet } from '../types'
 
 export default function HistoryPage() {
@@ -64,14 +65,11 @@ export default function HistoryPage() {
 
   return (
     <div className="min-h-dvh pb-28">
-      <div className="sticky top-0 z-20 bg-[--bg]/90 backdrop-blur-xl border-b border-[--border] px-4 pt-4 pb-3">
-        <h1
-          className="text-4xl font-black uppercase tracking-widest leading-none"
-          style={{ fontFamily: 'var(--font-display)' }}
-        >
-          History
-        </h1>
-      </div>
+      <TelemetryHeader
+        eyebrow="ATLASLYFT / ARCHIVE"
+        rightTag={`LOGS // ${String(workouts.length).padStart(3, '0')}`}
+        title="History"
+      />
 
       <div className="px-4 pt-4 max-w-2xl mx-auto flex flex-col gap-3">
         {workouts.length === 0 ? (
@@ -107,8 +105,10 @@ function HistoryCard({ workout, unit }: { workout: HydratedWorkout; unit: string
         className="w-full flex items-center justify-between text-left cursor-pointer"
       >
         <div>
-          <p className="font-bold text-base text-[--text]">{workout.name}</p>
-          <div className="flex items-center gap-3 text-xs text-[--muted] mt-0.5">
+          <p className="font-bold text-base uppercase tracking-wide text-(--text)">
+            {workout.name}
+          </p>
+          <div className="flex items-center gap-3 font-mono text-[11px] text-(--muted) mt-0.5 tabular-nums">
             <span>{format(workout.startedAt, 'EEE, MMM d')}</span>
             <span className="inline-flex items-center gap-1">
               <Clock size={11} /> {durationMin}m
@@ -118,40 +118,50 @@ function HistoryCard({ workout, unit }: { workout: HydratedWorkout; unit: string
             </span>
           </div>
         </div>
-        {open ? <ChevronUp size={18} className="text-[--muted]" /> : <ChevronDown size={18} className="text-[--muted]" />}
+        {open ? <ChevronUp size={18} className="text-(--muted)" /> : <ChevronDown size={18} className="text-(--muted)" />}
       </button>
 
-      {open && (
-        <div className="mt-3 pt-3 border-t border-[--border] flex flex-col gap-3">
-          {workout.exercises.map((ex) => {
-            const completed = ex.sets.filter((s) => s.completed)
-            const avgRpe = calcAverageWorkingRPE(ex.sets)
-            return (
-              <div key={ex.id}>
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-semibold text-[--text]">{ex.exercise.name}</p>
-                  {avgRpe !== null && (
-                    <span className="text-xs font-mono text-[--accent]">Avg RPE {avgRpe}</span>
-                  )}
-                </div>
-                {ex.notes && <p className="text-xs text-[--muted] italic mt-0.5">{ex.notes}</p>}
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  {completed.map((s, idx) => (
-                    <span
-                      key={s.id}
-                      className="text-xs font-mono bg-[--surface2] px-2 py-0.5 rounded-md text-[--text]"
-                    >
-                      {idx + 1}: {s.weight ?? 0}
-                      {unit} × {s.reps ?? 0}
-                      {s.rpe ? ` @${s.rpe}` : ''}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className="overflow-hidden"
+          >
+            <div className="mt-3 pt-3 border-t border-(--border) flex flex-col gap-3">
+              {workout.exercises.map((ex) => {
+                const completed = ex.sets.filter((s) => s.completed)
+                const avgRpe = calcAverageWorkingRPE(ex.sets)
+                return (
+                  <div key={ex.id}>
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-semibold text-(--text)">{ex.exercise.name}</p>
+                      {avgRpe !== null && (
+                        <span className="text-xs font-mono text-(--accent)">Avg RPE {avgRpe}</span>
+                      )}
+                    </div>
+                    {ex.notes && <p className="text-xs text-(--muted) italic mt-0.5">{ex.notes}</p>}
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      {completed.map((s, idx) => (
+                        <span
+                          key={s.id}
+                          className="text-xs font-mono bg-(--surface2) border border-(--border) px-2 py-0.5 rounded-xs text-(--text) tabular-nums"
+                        >
+                          {idx + 1}: {s.weight ?? 0}
+                          {unit} × {s.reps ?? 0}
+                          {s.rpe ? ` @${s.rpe}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </Card>
   )
 }

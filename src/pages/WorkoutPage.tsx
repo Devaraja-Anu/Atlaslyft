@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Dumbbell, Play, Zap } from 'lucide-react'
 import { db, getActiveWorkout, startEmptyWorkout, startWorkoutFromRoutine } from '../db/db'
 import ActiveWorkout from '../components/ActiveWorkout'
-import { Btn, Card, SectionLabel } from '../components/ui'
+import { Btn, Card, CrosshairDivider, SectionLabel, TelemetryHeader } from '../components/ui'
 
 export default function WorkoutPage() {
   const activeWorkout = useLiveQuery(() => getActiveWorkout(), [])
@@ -24,35 +24,40 @@ export default function WorkoutPage() {
 
   return (
     <div className="min-h-dvh pb-24">
-      <div className="sticky top-0 z-20 bg-[--bg]/90 backdrop-blur-xl border-b border-[--border] px-4 pt-4 pb-3">
-        <h1
-          className="text-4xl font-black uppercase tracking-widest leading-none"
-          style={{ fontFamily: 'var(--font-display)' }}
-        >
-          Atlaslyft
-        </h1>
-      </div>
+      <TelemetryHeader
+        eyebrow="ATLASLYFT / TRAINING SYSTEM"
+        rightTag="SYS // READY"
+        title="Workout"
+        subtitle={`${routines.length} PROGRAMS LOADED`}
+      />
 
       <div className="px-4 pt-4 max-w-2xl mx-auto">
         {/* 1-Click Start Empty Workout */}
         <Btn
           variant="primary"
           size="lg"
-          className="w-full py-4 text-base"
+          className="w-full py-4 text-sm font-mono"
           onClick={() => void startEmptyWorkout()}
         >
-          <Zap size={18} fill="currentColor" /> Start Empty Workout
+          <Zap size={16} fill="currentColor" /> Start Empty Workout
         </Btn>
+
+        <CrosshairDivider className="mt-5" />
 
         {/* Quick Start Routines */}
         <SectionLabel>Quick Start Routine</SectionLabel>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {routines.map((r) => (
+          {routines.map((r, idx) => (
             <Card key={r.id} className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="font-bold text-sm text-[--text] truncate">{r.name}</p>
-                <p className="text-xs text-[--muted] truncate">
-                  {r.exercises.length} exercises · {r.description}
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-(--accent) font-bold">
+                  PRG {String(idx + 1).padStart(2, '0')}
+                </p>
+                <p className="font-bold text-sm uppercase tracking-wide text-(--text) truncate">
+                  {r.name}
+                </p>
+                <p className="font-mono text-[10px] text-(--muted) truncate mt-0.5">
+                  {r.exercises.length} EXERCISES · {r.description}
                 </p>
               </div>
               <Btn
@@ -61,7 +66,7 @@ export default function WorkoutPage() {
                 className="shrink-0"
                 onClick={() => void startWorkoutFromRoutine(r.id!)}
               >
-                <Play size={13} fill="currentColor" /> Start
+                <Play size={12} fill="currentColor" /> Start
               </Btn>
             </Card>
           ))}
@@ -70,13 +75,15 @@ export default function WorkoutPage() {
         {recentCompleted && (
           <>
             <SectionLabel>Last Session</SectionLabel>
-            <Card className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-[--surface2] text-[--accent]">
+            <Card accentLeft className="flex items-center gap-3">
+              <div className="p-2.5 bg-(--surface2) border border-(--border) text-(--accent)">
                 <Dumbbell size={18} />
               </div>
-              <div>
-                <p className="text-sm font-bold text-[--text]">{recentCompleted.name}</p>
-                <p className="text-xs text-[--muted]">
+              <div className="min-w-0">
+                <p className="text-sm font-bold uppercase tracking-wide text-(--text) truncate">
+                  {recentCompleted.name}
+                </p>
+                <p className="font-mono text-[11px] text-(--muted) tabular-nums">
                   {new Date(recentCompleted.startedAt).toLocaleDateString()}
                 </p>
               </div>

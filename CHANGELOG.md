@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-29 — Industrial Telemetry UI & UX Polish
+
+### Added
+- **Industrial Telemetry Design System (`src/index.css`, `src/components/ui.tsx`, `index.html`, `vite.config.ts`)**: Matte graphite (`#131415` / `#1b1c1e` / `#222426`) and Safety Orange (`#f15a29`) theme, `Oxanium` + `Chakra Petch` + `JetBrains Mono` typography, chamfered top-left corners (`.chamfer-tl`, `.chamfer-tl-sm`), `TelemetryHeader` with hazard stripes, and `CrosshairDivider` motifs.
+- **Floating Confirmation Dialogs (`src/components/ui.tsx`, `src/components/ActiveWorkout.tsx`)**: Added centered `ConfirmDialog` modals for both **Finish** and **Discard** workout actions.
+- **Smooth RPE Scroller (`src/components/ActiveWorkout.tsx`, `src/index.css`)**: Replaced native `<select>` with a chamfered `RpePicker` horizontal scroller featuring smooth scroll and hidden scrollbars (`.no-scrollbar`).
+- **Sample History Seeder (`src/db/seedHistory.ts`, `src/pages/ProfilePage.tsx`, `src/db/db.test.ts`)**: Added 1-click **Load Sample Data** (9 workouts over 3 weeks) and **Clear History** controls in Profile, with unit test coverage.
+
+### Changed
+- **Route Code Splitting (`src/App.tsx`)**: Lazy-loaded all 5 route pages with `React.lazy` and `Suspense`.
+- **Responsive Active Workout & Clean Set Actions (`src/components/ActiveWorkout.tsx`)**: Adjusted set table columns for viewports `<= 470px` so inline `Prev` values stay visible, and replaced set trash icons with `X`.
+- **Animated Expandable Cards (`src/pages/RoutinesPage.tsx`, `src/pages/HistoryPage.tsx`)**: Extracted `RoutineCard` with click-to-expand exercise lists and added Framer Motion height/opacity expansion animations to both `RoutineCard` and `HistoryCard`.
+
 ## 2026-12-28 — Atlaslyft v1 (Clean-Slate Rebuild)
 
 ### Added

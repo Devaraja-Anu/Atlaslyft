@@ -1,16 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #080810;
-  --surface: #11111b;
-  --surface2: #191927;
-  --border: rgba(255, 255, 255, 0.08);
-  --text: #f4f4f8;
-  --muted: #8b8ca3;
-  --accent: #a3e635;
-  --danger: #f43f5e;
-  --font-display: 'Barlow Condensed', system-ui, sans-serif;
-  --font-sans: 'Barlow', system-ui, sans-serif;
+  --bg: #131415;
+  --surface: #1b1c1e;
+  --surface2: #222426;
+  --border: #2c2e32;
+  --text: #f2f2f2;
+  --muted: #7e8287;
+  --accent: #f15a29;
+  --accent-dim: rgba(241, 90, 41, 0.12);
+  --danger: #e5484d;
+  --font-display: 'Oxanium', 'Chakra Petch', system-ui, sans-serif;
+  --font-sans: 'Chakra Petch', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
 }
 
@@ -36,4 +37,34 @@ input[type='number']::-webkit-outer-spin-button {
 }
 input[type='number'] {
   -moz-appearance: textfield;
+}
+
+.chamfer-tl {
+  clip-path: polygon(12px 0, 100% 0, 100% 100%, 0 100%, 0 12px);
+}
+
+.chamfer-tl-sm {
+  clip-path: polygon(9px 0, 100% 0, 100% 100%, 0 100%, 0 9px);
+}
+
+.hazard-stripes {
+  background-image: repeating-linear-gradient(
+    -55deg,
+    var(--text) 0px,
+    var(--text) 4px,
+    transparent 4px,
+    transparent 10px
+  );
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

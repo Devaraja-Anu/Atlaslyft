@@ -23,19 +23,22 @@ export default function ActiveWorkoutMiniBar() {
     <button
       type="button"
       onClick={() => navigate('/')}
-      className="fixed bottom-16 left-3 right-3 z-30 max-w-lg mx-auto bg-[--surface2] border border-[--accent]/40 rounded-2xl px-4 py-2.5 flex items-center justify-between shadow-2xl cursor-pointer"
+      className="fixed bottom-16 left-3 right-3 z-30 max-w-lg mx-auto bg-(--accent) p-px chamfer-tl shadow-2xl cursor-pointer text-left"
     >
-      <div className="text-left">
-        <p className="text-xs font-bold uppercase tracking-wider text-[--accent]">
-          Workout In Progress · {comp.percent}%
-        </p>
-        <p className="text-sm font-semibold text-[--text]">
-          {active.name} · <span className="font-mono text-xs text-[--muted]">{formatted}</span>
-        </p>
+      <div className="bg-(--surface2) chamfer-tl px-4 py-2.5 flex items-center justify-between border-l-[3px] border-l-(--accent)">
+        <div>
+          <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-(--accent)">
+            Session Active · {comp.percent}%
+          </p>
+          <p className="text-sm font-bold uppercase tracking-wide text-(--text)">
+            {active.name} ·{' '}
+            <span className="font-mono text-xs text-(--muted) tabular-nums">{formatted}</span>
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold uppercase tracking-wider text-[#131415] bg-(--accent) px-3 py-1.5 chamfer-tl-sm">
+          <Play size={11} fill="currentColor" /> Resume
+        </span>
       </div>
-      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#080810] bg-[--accent] px-3 py-1.5 rounded-xl">
-        <Play size={12} fill="currentColor" /> Resume
-      </span>
     </button>
   )
 }

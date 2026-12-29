@@ -18,6 +18,7 @@ import {
   updateSet,
 } from './db'
 import { exportAllData } from './db'
+import { clearWorkoutHistory, seedSampleHistory } from './seedHistory'
 import { importJSONText } from '../lib/export'
 
 describe('AtlaslyftDB', () => {
@@ -126,5 +127,16 @@ describe('AtlaslyftDB', () => {
     const res = await importJSONText(JSON.stringify(snapshot))
     expect(res.workouts).toBe(1)
     expect(res.sets).toBe(1)
+  })
+
+  it('seeds and clears sample workout history', async () => {
+    const res = await seedSampleHistory()
+    expect(res.workouts).toBe(9)
+    expect(res.sets).toBeGreaterThan(80)
+    expect(await db.workouts.where('status').equals('completed').count()).toBe(9)
+
+    await clearWorkoutHistory()
+    expect(await db.workouts.count()).toBe(0)
+    expect(await db.sets.count()).toBe(0)
   })
 })

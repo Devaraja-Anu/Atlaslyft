@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Check, Clock, Plus, Trash2, X } from 'lucide-react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { Check, Clock, Plus, X } from 'lucide-react'
 import {
   addExerciseToWorkout,
   addSetToExercise,
@@ -23,7 +24,7 @@ import { EQUIPMENT_LABELS, MUSCLE_LABELS, RPE_VALUES, SET_TYPE_META } from '../l
 import type { HydratedWorkout, HydratedWorkoutExercise, SetType, Workout, WorkoutSet } from '../types'
 import ExercisePickerModal from './ExercisePickerModal'
 import RestTimer from './RestTimer'
-import { Btn, Card } from './ui'
+import { Btn, Card, ConfirmDialog, CrosshairDivider, TelemetryHeader } from './ui'
 
 const SET_TYPE_ORDER: SetType[] = ['normal', 'warmup', 'drop', 'failure']
 const REST_PRESETS = [60, 90, 120, 180]
@@ -34,7 +35,7 @@ export default function ActiveWorkout({ workout }: { workout: Workout }) {
   const { formatted: elapsed } = useWorkoutTimer(true, workout.startedAt)
 
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [confirmAction, setConfirmAction] = useState<'finish' | 'discard' | null>(null)
 
   const settings = useLiveQuery(() => getSettings(), [])
   const unit = settings?.unit ?? 'kg'
@@ -50,6 +51,7 @@ export default function ActiveWorkout({ workout }: { workout: Workout }) {
 
   const exercises = hydrated?.exercises ?? []
   const completion = calcWorkoutCompletion(exercises)
+  const logCode = `LOG ${String(workout.id ?? 1).padStart(3, '0')}`
 
   const handleRename = async (name: string) => {
     await db.workouts.update(workout.id!, { name: name || 'Workout' })
@@ -69,76 +71,76 @@ export default function ActiveWorkout({ workout }: { workout: Workout }) {
 
   return (
     <div className="min-h-dvh pb-36">
-      {/* Sticky Header + Progress Bar */}
-      <div className="sticky top-0 z-20 bg-[--bg]/95 backdrop-blur-xl border-b border-[--border] px-4 pt-3 pb-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <input
-              defaultValue={workout.name}
-              onBlur={(e) => void handleRename(e.target.value.trim())}
-              className="w-full bg-transparent text-2xl font-black uppercase tracking-wide text-[--text] focus:outline-none focus:border-b focus:border-[--accent]"
-              style={{ fontFamily: 'var(--font-display)' }}
-              aria-label="Workout name"
-            />
-            <div className="flex items-center gap-3 text-xs text-[--muted] mt-0.5">
-              <span className="font-mono text-[--accent] font-bold">{elapsed}</span>
-              <span>
-                {completion.completedSets}/{completion.totalSets} sets ({completion.percent}%)
+      <TelemetryHeader
+        eyebrow="ATLASLYFT / ACTIVE SESSION"
+        rightTag={logCode}
+        title={
+          <input
+            defaultValue={workout.name}
+            onBlur={(e) => void handleRename(e.target.value.trim())}
+            className="w-full bg-transparent text-3xl font-black uppercase tracking-wider leading-none text-(--text) focus:outline-none focus:border-b focus:border-(--accent)"
+            style={{ fontFamily: 'var(--font-display)' }}
+            aria-label="Workout name"
+          />
+        }
+        subtitle={`STRENGTH // ${exercises.length} EXERCISES`}
+        rightSlot={
+          <div className="flex flex-col items-end gap-2">
+            <div className="border border-(--border) bg-(--surface) px-2.5 py-1 text-right">
+              <div className="font-mono text-[9px] uppercase tracking-[0.14em] text-(--muted)">
+                Elapsed
+              </div>
+              <div className="font-mono text-sm font-bold text-(--text) tabular-nums">
+                {elapsed}
+              </div>
+            </div>
+          </div>
+        }
+      >
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <div className="flex-1">
+            <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.12em] mb-1.5">
+              <span className="text-(--muted)">Session Progress</span>
+              <span className="text-(--text) tabular-nums">
+                {String(completion.completedSets).padStart(2, '0')} /{' '}
+                {String(completion.totalSets).padStart(2, '0')} SETS ({completion.percent}%)
               </span>
+            </div>
+            <div className="h-1.5 w-full bg-(--surface2) overflow-hidden">
+              <div
+                className="h-full bg-(--accent) transition-all duration-300"
+                style={{ width: `${completion.percent}%` }}
+              />
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <Btn variant="danger" size="sm" onClick={() => setConfirmDiscard(true)}>
+          <div className="flex items-center gap-1.5 shrink-0 pl-2">
+            <Btn variant="danger" size="sm" onClick={() => setConfirmAction('discard')}>
               Discard
             </Btn>
-            <Btn variant="primary" size="sm" onClick={handleFinish}>
+            <Btn variant="primary" size="sm" onClick={() => setConfirmAction('finish')}>
               Finish
             </Btn>
           </div>
         </div>
-
-        {/* Workout Completion Progress Bar */}
-        <div className="mt-2.5 h-1.5 w-full bg-[--surface2] rounded-full overflow-hidden">
-          <div
-            className="h-full bg-[--accent] transition-all duration-300"
-            style={{ width: `${completion.percent}%` }}
-          />
-        </div>
-
-        {confirmDiscard && (
-          <div className="mt-3 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-2">
-            <span className="text-xs text-rose-300 font-medium">Discard this workout?</span>
-            <div className="flex gap-2">
-              <Btn variant="ghost" size="sm" onClick={() => setConfirmDiscard(false)}>
-                Cancel
-              </Btn>
-              <Btn variant="danger" size="sm" onClick={handleDiscard}>
-                Confirm
-              </Btn>
-            </div>
-          </div>
-        )}
-      </div>
+      </TelemetryHeader>
 
       {/* Exercise Cards */}
-      <div className="px-4 pt-4 flex flex-col gap-4 max-w-2xl mx-auto">
-        {exercises.map((we) => (
+      <div className="px-3 sm:px-4 pt-4 flex flex-col gap-4 max-w-2xl mx-auto">
+        {exercises.map((we, idx) => (
           <WorkoutExerciseCard
             key={we.id}
             we={we}
+            index={idx}
             unit={unit}
             onSetCompleted={() => restTimer.start(we.restSeconds)}
           />
         ))}
 
-        <Btn
-          variant="secondary"
-          size="lg"
-          className="w-full"
-          onClick={() => setPickerOpen(true)}
-        >
-          <Plus size={18} /> Add Exercise
+        <CrosshairDivider className="my-1" />
+
+        <Btn variant="secondary" size="lg" className="w-full" onClick={() => setPickerOpen(true)}>
+          <Plus size={16} /> Add Exercise
         </Btn>
       </div>
 
@@ -151,16 +153,42 @@ export default function ActiveWorkout({ workout }: { workout: Workout }) {
       />
 
       <RestTimer timer={restTimer} />
+
+      <ConfirmDialog
+        open={confirmAction === 'finish'}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={() => void handleFinish()}
+        title="Finish Workout?"
+        message={
+          completion.completedSets > 0
+            ? `Save this session (${completion.completedSets}/${completion.totalSets} sets completed) to History?`
+            : 'No sets are marked completed yet. Save this workout to History anyway?'
+        }
+        confirmLabel="Finish Workout"
+        variant="primary"
+      />
+
+      <ConfirmDialog
+        open={confirmAction === 'discard'}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={() => void handleDiscard()}
+        title="Discard Workout?"
+        message="All logged sets and notes in this active session will be permanently deleted."
+        confirmLabel="Discard Workout"
+        variant="danger"
+      />
     </div>
   )
 }
 
 function WorkoutExerciseCard({
   we,
+  index,
   unit,
   onSetCompleted,
 }: {
   we: HydratedWorkoutExercise
+  index: number
   unit: string
   onSetCompleted: () => void
 }) {
@@ -173,31 +201,41 @@ function WorkoutExerciseCard({
   }
 
   return (
-    <Card className="p-3.5">
+    <Card className="p-2.5 sm:p-3.5">
       <div className="flex items-start justify-between gap-2">
-        <div>
-          <h3 className="text-base font-bold text-[--text] leading-snug">{we.exercise.name}</h3>
-          <p className="text-xs text-[--muted]">
-            {MUSCLE_LABELS[we.exercise.primaryMuscle]} · {EQUIPMENT_LABELS[we.exercise.equipment]}
-            {avgRpe !== null && (
-              <span className="ml-2 text-[--accent] font-semibold">Avg RPE {avgRpe}</span>
-            )}
-          </p>
+        <div className="flex items-start gap-2.5 min-w-0">
+          <span className="font-mono text-xs font-bold text-(--accent) pt-1 shrink-0 tabular-nums">
+            {String(index + 1).padStart(2, '0')}
+          </span>
+          <div className="min-w-0">
+            <h3
+              className="text-xl font-black uppercase tracking-wide text-(--text) leading-tight truncate"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              {we.exercise.name}
+            </h3>
+            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-(--muted) mt-0.5">
+              {EQUIPMENT_LABELS[we.exercise.equipment]} / {MUSCLE_LABELS[we.exercise.primaryMuscle]}
+              {avgRpe !== null && (
+                <span className="ml-2 text-(--accent) font-bold">· AVG RPE {avgRpe}</span>
+              )}
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={cycleRest}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[--surface2] text-xs font-mono text-[--muted] hover:text-[--text] cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 bg-(--surface2) border border-(--border) rounded-xs text-[11px] font-mono text-(--muted) hover:text-(--text) cursor-pointer tabular-nums"
             title="Tap to change rest timer for this exercise"
           >
-            <Clock size={12} /> {we.restSeconds}s
+            <Clock size={11} className="text-(--accent)" /> {we.restSeconds}s
           </button>
           <button
             type="button"
             onClick={() => void removeWorkoutExercise(we.id!)}
-            className="p-1.5 rounded-lg text-[--muted] hover:text-rose-400 cursor-pointer"
+            className="p-1.5 rounded-xs text-(--muted) hover:text-rose-400 cursor-pointer"
             title="Remove exercise"
           >
             <X size={15} />
@@ -211,13 +249,15 @@ function WorkoutExerciseCard({
         maxLength={160}
         onBlur={(e) => void updateWorkoutExercise(we.id!, { notes: e.target.value })}
         placeholder="Add exercise note (max 160 chars)..."
-        className="mt-2 w-full bg-[--surface2]/60 border border-[--border] rounded-lg px-2.5 py-1.5 text-xs text-[--text] placeholder:text-[--muted]/60 focus:outline-none focus:border-[--accent]"
+        className="mt-2.5 w-full bg-(--surface2)/70 border border-(--border) rounded-xs px-2.5 py-1.5 text-xs text-(--text) placeholder:text-(--muted)/60 focus:outline-none focus:border-(--accent)"
       />
 
+      <CrosshairDivider className="mt-3 mb-2" />
+
       {/* Sets Table Header */}
-      <div className="grid grid-cols-[36px_1fr_68px_60px_54px_38px_28px] gap-1.5 items-center mt-3 mb-1 px-1 text-[10px] font-bold uppercase tracking-wider text-[--muted]">
+      <div className="grid grid-cols-[26px_minmax(64px,1fr)_52px_44px_42px_30px_20px] sm:grid-cols-[34px_1fr_68px_60px_54px_38px_26px] gap-1 sm:gap-1.5 items-center mb-1 px-1 sm:px-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-(--muted)">
         <span>Set</span>
-        <span>Previous</span>
+        <span>Prev</span>
         <span className="text-center">{unit}</span>
         <span className="text-center">Reps</span>
         <span className="text-center">RPE</span>
@@ -225,7 +265,7 @@ function WorkoutExerciseCard({
         <span />
       </div>
 
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1">
         {we.sets.map((s, idx) => (
           <SetRow
             key={s.id}
@@ -240,9 +280,9 @@ function WorkoutExerciseCard({
       <button
         type="button"
         onClick={() => void addSetToExercise(we.id!)}
-        className="mt-2.5 w-full py-1.5 rounded-xl bg-[--surface2] hover:bg-white/10 text-xs font-semibold text-[--muted] hover:text-[--text] flex items-center justify-center gap-1 cursor-pointer"
+        className="mt-2.5 w-full py-2 bg-(--surface2) border border-(--border) hover:bg-white/10 font-mono text-[11px] font-bold uppercase tracking-wider text-(--muted) hover:text-(--text) flex items-center justify-center gap-1.5 chamfer-tl-sm cursor-pointer"
       >
-        <Plus size={14} /> Add Set
+        <Plus size={13} /> Add Set
       </button>
     </Card>
   )
@@ -274,25 +314,29 @@ function SetRow({
 
   const prevLabel =
     previousSet && (previousSet.weight != null || previousSet.reps != null)
-      ? `${previousSet.weight ?? 0} × ${previousSet.reps ?? 0}`
+      ? `${previousSet.weight ?? 0}×${previousSet.reps ?? 0}`
       : '—'
 
   return (
     <div
-      className={`grid grid-cols-[36px_1fr_68px_60px_54px_38px_28px] gap-1.5 items-center rounded-xl px-1 py-1 transition-colors ${
-        set.completed ? 'bg-[--accent]/10' : 'bg-[--surface2]/40'
+      className={`grid grid-cols-[26px_minmax(64px,1fr)_52px_44px_42px_30px_20px] sm:grid-cols-[34px_1fr_68px_60px_54px_38px_26px] gap-1 sm:gap-1.5 items-center px-1 sm:px-1.5 py-1 transition-colors border-l-[3px] ${
+        set.completed
+          ? 'bg-(--accent-dim) border-l-(--accent)'
+          : 'bg-(--surface2)/40 border-l-transparent'
       }`}
     >
       <button
         type="button"
         onClick={cycleType}
         title={`Set type: ${meta.label} (tap to change)`}
-        className={`h-8 rounded-lg bg-[--surface2] text-xs font-bold flex items-center justify-center cursor-pointer ${meta.colorClass}`}
+        className={`h-8 rounded-xs bg-(--surface2) border border-(--border) text-[11px] sm:text-xs font-mono font-bold flex items-center justify-center cursor-pointer tabular-nums ${meta.colorClass}`}
       >
-        {meta.short || index + 1}
+        {meta.short || String(index + 1).padStart(2, '0')}
       </button>
 
-      <span className="text-xs font-mono text-[--muted] truncate px-1">{prevLabel}</span>
+      <span className="text-[11px] sm:text-xs font-mono text-(--muted) truncate px-0.5 sm:px-1 tabular-nums">
+        {prevLabel}
+      </span>
 
       <input
         type="number"
@@ -304,7 +348,7 @@ function SetRow({
           const val = e.target.value.trim()
           void updateSet(set.id!, { weight: val === '' ? null : parseFloat(val) })
         }}
-        className="h-8 w-full bg-[--surface2] border border-[--border] rounded-lg text-center text-sm font-mono text-[--text] focus:outline-none focus:border-[--accent]"
+        className="h-8 w-full bg-(--surface2) border border-(--border) rounded-xs text-center text-sm font-mono tabular-nums text-(--text) focus:outline-none focus:border-(--accent)"
       />
 
       <input
@@ -316,34 +360,22 @@ function SetRow({
           const val = e.target.value.trim()
           void updateSet(set.id!, { reps: val === '' ? null : parseInt(val, 10) })
         }}
-        className="h-8 w-full bg-[--surface2] border border-[--border] rounded-lg text-center text-sm font-mono text-[--text] focus:outline-none focus:border-[--accent]"
+        className="h-8 w-full bg-(--surface2) border border-(--border) rounded-xs text-center text-sm font-mono tabular-nums text-(--text) focus:outline-none focus:border-(--accent)"
       />
 
-      <select
-        value={set.rpe ?? ''}
-        onChange={(e) => {
-          const v = e.target.value
-          void updateSet(set.id!, { rpe: v === '' ? null : parseFloat(v) })
-        }}
-        aria-label="RPE"
-        className="h-8 w-full bg-[--surface2] border border-[--border] rounded-lg text-center text-xs font-mono text-[--text] focus:outline-none focus:border-[--accent]"
-      >
-        <option value="">—</option>
-        {RPE_VALUES.map((r) => (
-          <option key={r} value={r}>
-            {r}
-          </option>
-        ))}
-      </select>
+      <RpePicker
+        value={set.rpe}
+        onChange={(rpe) => void updateSet(set.id!, { rpe })}
+      />
 
       <button
         type="button"
         onClick={toggleComplete}
         aria-label="Complete set"
-        className={`h-8 w-full rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+        className={`h-8 w-full rounded-xs flex items-center justify-center transition-colors cursor-pointer ${
           set.completed
-            ? 'bg-[--accent] text-[#080810]'
-            : 'bg-[--surface2] text-[--muted] hover:text-[--text]'
+            ? 'bg-(--accent) text-[#131415]'
+            : 'bg-(--surface2) border border-(--border) text-(--muted) hover:text-(--text)'
         }`}
       >
         <Check size={15} strokeWidth={2.8} />
@@ -353,10 +385,110 @@ function SetRow({
         type="button"
         onClick={() => void deleteSetAndReorder(set.id!)}
         aria-label="Delete set"
-        className="h-8 flex items-center justify-center text-[--muted] hover:text-rose-400 cursor-pointer"
+        className="h-8 flex items-center justify-center text-(--muted) hover:text-rose-400 cursor-pointer"
       >
-        <Trash2 size={13} />
+        <X size={14} />
       </button>
     </div>
+  )
+}
+
+function RpePicker({
+  value,
+  onChange,
+}: {
+  value: number | null
+  onChange: (rpe: number | null) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const activeRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    activeRef.current?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+  }, [open])
+
+  const options: (number | null)[] = [null, ...RPE_VALUES]
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="RPE"
+        className={`h-8 w-full bg-(--surface2) border rounded-xs text-center text-xs font-mono tabular-nums cursor-pointer transition-colors ${
+          value != null
+            ? 'border-(--accent)/60 text-(--accent) font-bold'
+            : 'border-(--border) text-(--muted) hover:text-(--text)'
+        }`}
+      >
+        {value ?? '—'}
+      </button>
+
+      <AnimatePresence>
+        {open && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setOpen(false)}
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, y: 16, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.97 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="relative z-10 w-full max-w-sm bg-(--border) p-px chamfer-tl shadow-2xl"
+            >
+              <div className="bg-(--surface) chamfer-tl p-4 border-t-2 border-t-(--accent)">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-(--accent)">
+                    Select RPE // Effort
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOpen(false)}
+                    className="p-1 text-(--muted) hover:text-(--text) cursor-pointer"
+                    aria-label="Close RPE picker"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+
+                <div
+                  ref={scrollerRef}
+                  className="flex items-center gap-2 overflow-x-auto scroll-smooth no-scrollbar snap-x snap-mandatory py-1"
+                >
+                  {options.map((opt) => {
+                    const isSelected = value === opt
+                    return (
+                      <button
+                        key={opt ?? 'none'}
+                        ref={isSelected ? activeRef : undefined}
+                        type="button"
+                        onClick={() => {
+                          onChange(opt)
+                          setOpen(false)
+                        }}
+                        className={`shrink-0 snap-center min-w-[48px] h-11 px-3 font-mono text-sm font-bold tabular-nums chamfer-tl-sm transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-(--accent) text-[#131415]'
+                            : 'bg-(--surface2) border border-(--border) text-(--text) hover:border-(--accent)/60'
+                        }`}
+                      >
+                        {opt ?? '—'}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </>
   )
 }

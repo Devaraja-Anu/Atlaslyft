@@ -14,39 +14,41 @@ export default function RestTimer({ timer }: { timer: RestTimerState }) {
           initial={{ opacity: 0, y: 40 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 40 }}
-          className="fixed bottom-16 left-3 right-3 z-30 max-w-lg mx-auto bg-[--surface] border border-[--border] rounded-2xl p-3 shadow-2xl"
+          className="fixed bottom-16 left-3 right-3 z-30 max-w-lg mx-auto bg-(--border) p-px chamfer-tl shadow-2xl"
         >
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span
-                className="text-xl font-bold text-[--accent] tabular-nums"
-                style={{ fontFamily: 'var(--font-mono)' }}
-              >
-                {formatted}
-              </span>
-              <span className="text-xs uppercase tracking-wider text-[--muted] font-semibold">
-                Rest
-              </span>
+          <div className="bg-(--surface) chamfer-tl p-3 border-l-[3px] border-l-(--accent)">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span
+                  className="text-xl font-bold text-(--accent) tabular-nums"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  {formatted}
+                </span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-(--muted) font-bold">
+                  Rest Timer
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <Btn variant="secondary" size="sm" onClick={() => adjust(-15)} title="-15s">
+                  <Minus size={12} /> 15s
+                </Btn>
+                <Btn variant="secondary" size="sm" onClick={() => adjust(15)} title="+15s">
+                  <Plus size={12} /> 15s
+                </Btn>
+                <Btn variant="primary" size="sm" onClick={skip}>
+                  <SkipForward size={13} /> Skip
+                </Btn>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <Btn variant="secondary" size="sm" onClick={() => adjust(-15)} title="-15s">
-                <Minus size={12} /> 15s
-              </Btn>
-              <Btn variant="secondary" size="sm" onClick={() => adjust(15)} title="+15s">
-                <Plus size={12} /> 15s
-              </Btn>
-              <Btn variant="primary" size="sm" onClick={skip}>
-                <SkipForward size={13} /> Skip
-              </Btn>
+            <div className="mt-2 h-1 w-full bg-(--surface2) overflow-hidden">
+              <div
+                className="h-full bg-(--accent) transition-all duration-1000 ease-linear"
+                style={{ width: `${pct}%` }}
+              />
             </div>
-          </div>
-
-          <div className="mt-2 h-1 w-full bg-[--surface2] rounded-full overflow-hidden">
-            <div
-              className="h-full bg-[--accent] transition-all duration-1000 ease-linear"
-              style={{ width: `${pct}%` }}
-            />
           </div>
         </motion.div>
       )}

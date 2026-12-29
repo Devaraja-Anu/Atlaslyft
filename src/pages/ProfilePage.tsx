@@ -1,10 +1,11 @@
 import { useRef } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Download, Upload } from 'lucide-react'
+import { Database, Download, Trash2, Upload } from 'lucide-react'
 import { db, getSettings, updateSettings } from '../db/db'
+import { clearWorkoutHistory, seedSampleHistory } from '../db/seedHistory'
 import { exportCSV, exportJSON, importJSON } from '../lib/export'
 import { useToast } from '../hooks/useToast'
-import { Btn, Card, SectionLabel } from '../components/ui'
+import { Btn, Card, CrosshairDivider, SectionLabel, TelemetryHeader } from '../components/ui'
 import type { WeightUnit } from '../types'
 
 export default function ProfilePage() {
@@ -30,14 +31,11 @@ export default function ProfilePage() {
 
   return (
     <div className="min-h-dvh pb-28">
-      <div className="sticky top-0 z-20 bg-[--bg]/90 backdrop-blur-xl border-b border-[--border] px-4 pt-4 pb-3">
-        <h1
-          className="text-4xl font-black uppercase tracking-widest leading-none"
-          style={{ fontFamily: 'var(--font-display)' }}
-        >
-          Profile
-        </h1>
-      </div>
+      <TelemetryHeader
+        eyebrow="ATLASLYFT / CONFIGURATION"
+        rightTag="CFG // LOCAL"
+        title="Profile"
+      />
 
       <div className="px-4 pt-2 max-w-2xl mx-auto">
         <SectionLabel>Training Preferences</SectionLabel>
@@ -45,16 +43,16 @@ export default function ProfilePage() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm font-semibold">Weight Unit</p>
-              <p className="text-xs text-[--muted]">Used across workouts, history & charts</p>
+              <p className="text-xs text-(--muted)">Used across workouts, history & charts</p>
             </div>
-            <div className="flex gap-1 bg-[--surface2] p-1 rounded-xl">
+            <div className="flex gap-1 bg-(--surface2) border border-(--border) p-1 rounded-xs">
               {(['kg', 'lbs'] as WeightUnit[]).map((u) => (
                 <button
                   key={u}
                   type="button"
                   onClick={() => void updateSettings({ unit: u })}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold uppercase cursor-pointer ${
-                    unit === u ? 'bg-[--accent] text-[#080810]' : 'text-[--muted]'
+                  className={`px-3 py-1 rounded-xs font-mono text-xs font-bold uppercase cursor-pointer ${
+                    unit === u ? 'bg-(--accent) text-[#131415]' : 'text-(--muted)'
                   }`}
                 >
                   {u}
@@ -66,12 +64,12 @@ export default function ProfilePage() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm font-semibold">Default Rest Timer</p>
-              <p className="text-xs text-[--muted]">Can be overridden per exercise</p>
+              <p className="text-xs text-(--muted)">Can be overridden per exercise</p>
             </div>
             <select
               value={rest}
               onChange={(e) => void updateSettings({ defaultRestSeconds: Number(e.target.value) })}
-              className="bg-[--surface2] border border-[--border] rounded-xl px-3 py-1.5 text-sm font-mono"
+              className="bg-(--surface2) border border-(--border) rounded-xs px-3 py-1.5 text-sm font-mono tabular-nums"
             >
               {[45, 60, 90, 120, 150, 180].map((sec) => (
                 <option key={sec} value={sec}>
@@ -82,9 +80,10 @@ export default function ProfilePage() {
           </div>
         </Card>
 
+        <CrosshairDivider className="mt-5" />
         <SectionLabel>Backup & Data</SectionLabel>
         <Card className="flex flex-col gap-3">
-          <p className="text-xs text-[--muted]">
+          <p className="text-xs text-(--muted)">
             All data is stored locally in IndexedDB ({exerciseCount} exercises loaded).
           </p>
           <div className="grid grid-cols-2 gap-2">
@@ -105,6 +104,32 @@ export default function ProfilePage() {
             className="hidden"
             onChange={handleRestore}
           />
+        </Card>
+
+        <CrosshairDivider className="mt-5" />
+        <SectionLabel>Sample Data</SectionLabel>
+        <Card className="flex flex-col gap-3">
+          <p className="text-xs text-(--muted)">
+            Populate 9 completed workouts over 3 weeks to preview History, Previous sets, and Progress charts.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <Btn
+              variant="secondary"
+              onClick={() =>
+                void seedSampleHistory().then((res) =>
+                  toast(`Seeded ${res.workouts} workouts (${res.sets} sets)`),
+                )
+              }
+            >
+              <Database size={14} /> Load Sample Data
+            </Btn>
+            <Btn
+              variant="danger"
+              onClick={() => void clearWorkoutHistory().then(() => toast('Workout history cleared'))}
+            >
+              <Trash2 size={14} /> Clear History
+            </Btn>
+          </div>
         </Card>
       </div>
     </div>
