@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" fill="#131415"/>
+  <!-- Chamfered A -->
+  <path d="M18 14H33V50H25V36H19V50H11V21L18 14ZM19 22V29H25V22H19Z" fill="#F2F2F2"/>
+  <!-- L -->
+  <path d="M35 14H43V42H53V50H35V14Z" fill="#F15A29"/>
+</svg>

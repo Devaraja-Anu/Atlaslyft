@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-30 — Brand Identity & PWA Icons
+
+### Added
+- **Atlaslyft App Icons & Favicon (`public/`, `index.html`, `vite.config.ts`)**: Added custom Atlas + Barbell PWA icons (`icon-192.png`, `icon-512.png`, `icon-maskable-512.png` with 80% safe-zone padding, `apple-touch-icon.png`), chamfered `AL` `favicon.svg`, and iOS web-app meta tags; removed `public/vite.svg`.
+
 ## 2026-12-29 — Industrial Telemetry UI & UX Polish
 
 ### Added
