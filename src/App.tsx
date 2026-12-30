@@ -1,15 +1,14 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { HashRouter, Route, Routes } from 'react-router-dom'
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { ensureSeeded } from './db/db'
 import ActiveWorkoutMiniBar from './components/ActiveWorkoutMiniBar'
 import BottomNav from './components/BottomNav'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ToastProvider } from './providers/ToastProvider'
+import { WorkoutUIProvider } from './providers/WorkoutUIProvider'
 
 const WorkoutPage = lazy(() => import('./pages/WorkoutPage'))
-const RoutinesPage = lazy(() => import('./pages/RoutinesPage'))
 const HistoryPage = lazy(() => import('./pages/HistoryPage'))
-const ProgressPage = lazy(() => import('./pages/ProgressPage'))
 const ProfilePage = lazy(() => import('./pages/ProfilePage'))
 
 function PageFallback() {
@@ -38,19 +37,21 @@ export default function App() {
   return (
     <HashRouter>
       <ToastProvider>
-        <ErrorBoundary>
-          <Suspense fallback={<PageFallback />}>
-            <Routes>
-              <Route path="/" element={<WorkoutPage />} />
-              <Route path="/routines" element={<RoutinesPage />} />
-              <Route path="/history" element={<HistoryPage />} />
-              <Route path="/progress" element={<ProgressPage />} />
-              <Route path="/profile" element={<ProfilePage />} />
-            </Routes>
-          </Suspense>
-        </ErrorBoundary>
-        <ActiveWorkoutMiniBar />
-        <BottomNav />
+        <WorkoutUIProvider>
+          <ErrorBoundary>
+            <Suspense fallback={<PageFallback />}>
+              <Routes>
+                <Route path="/" element={<WorkoutPage />} />
+                <Route path="/routines" element={<Navigate to="/" replace />} />
+                <Route path="/history" element={<HistoryPage />} />
+                <Route path="/progress" element={<Navigate to="/profile/stats" replace />} />
+                <Route path="/profile/*" element={<ProfilePage />} />
+              </Routes>
+            </Suspense>
+          </ErrorBoundary>
+          <ActiveWorkoutMiniBar />
+          <BottomNav />
+        </WorkoutUIProvider>
       </ToastProvider>
     </HashRouter>
   )

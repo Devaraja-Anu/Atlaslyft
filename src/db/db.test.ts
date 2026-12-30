@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   addExerciseToWorkout,
   addSetToExercise,
+  buildRoutineExercisesFromWorkout,
   calcAverageWorkingRPE,
   calcE1RM,
   calcWorkoutCompletion,
@@ -12,9 +13,13 @@ import {
   finishWorkout,
   getPreviousExerciseSets,
   getPR,
+  hasRoutineChanged,
   hydrateWorkout,
+  removeWorkoutExercise,
+  reorderWorkoutExercises,
   startEmptyWorkout,
   startWorkoutFromRoutine,
+  updateRoutineExercises,
   updateSet,
 } from './db'
 import { exportAllData } from './db'
@@ -138,5 +143,35 @@ describe('AtlaslyftDB', () => {
     await clearWorkoutHistory()
     expect(await db.workouts.count()).toBe(0)
     expect(await db.sets.count()).toBe(0)
+  })
+
+  it('reorders workout exercises', async () => {
+    const w = await startEmptyWorkout('Reorder Test')
+    const allEx = await db.exercises.toArray()
+    const we1 = await addExerciseToWorkout(w.id!, allEx[0].id!, 1)
+    const we2 = await addExerciseToWorkout(w.id!, allEx[1].id!, 1)
+
+    await reorderWorkoutExercises([we2.id!, we1.id!])
+
+    const hydrated = await hydrateWorkout(w)
+    expect(hydrated.exercises.map((e) => e.id)).toEqual([we2.id!, we1.id!])
+  })
+
+  it('detects routine changes and updates routine exercises from a workout', async () => {
+    const routine = (await db.routines.toArray())[0]
+    const w = await startWorkoutFromRoutine(routine.id!)
+    const initialHydrated = await hydrateWorkout(w)
+    expect(hasRoutineChanged(routine, initialHydrated.exercises)).toBe(false)
+
+    await removeWorkoutExercise(initialHydrated.exercises[0].id!)
+    const modifiedHydrated = await hydrateWorkout(w)
+    expect(hasRoutineChanged(routine, modifiedHydrated.exercises)).toBe(true)
+
+    const nextExercises = buildRoutineExercisesFromWorkout(modifiedHydrated.exercises, routine)
+    await updateRoutineExercises(routine.id!, nextExercises)
+
+    const updatedRoutine = (await db.routines.get(routine.id!))!
+    expect(updatedRoutine.exercises.length).toBe(routine.exercises.length - 1)
+    expect(hasRoutineChanged(updatedRoutine, modifiedHydrated.exercises)).toBe(false)
   })
 })

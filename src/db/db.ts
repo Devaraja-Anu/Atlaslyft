@@ -283,9 +283,28 @@ export async function addExerciseToWorkout(
 }
 
 export async function removeWorkoutExercise(workoutExerciseId: number): Promise<void> {
+  const target = await db.workoutExercises.get(workoutExerciseId)
+  if (!target) return
   await db.transaction('rw', [db.workoutExercises, db.sets], async () => {
     await db.sets.where('workoutExerciseId').equals(workoutExerciseId).delete()
     await db.workoutExercises.delete(workoutExerciseId)
+    const remaining = await db.workoutExercises
+      .where('workoutId')
+      .equals(target.workoutId)
+      .sortBy('order')
+    await Promise.all(
+      remaining.map((we, idx) =>
+        we.order !== idx ? db.workoutExercises.update(we.id!, { order: idx }) : Promise.resolve(0),
+      ),
+    )
+  })
+}
+
+export async function reorderWorkoutExercises(orderedIds: number[]): Promise<void> {
+  await db.transaction('rw', db.workoutExercises, async () => {
+    await Promise.all(
+      orderedIds.map((id, idx) => db.workoutExercises.update(id, { order: idx })),
+    )
   })
 }
 
@@ -535,6 +554,59 @@ export async function exportAllData() {
     routines,
     settings,
   }
+}
+
+export function buildRoutineExercisesFromWorkout(
+  exercises: HydratedWorkoutExercise[],
+  existingRoutine?: Routine,
+): RoutineExercise[] {
+  const existingByExId = new Map<number, RoutineExercise>()
+  if (existingRoutine) {
+    for (const re of existingRoutine.exercises) {
+      if (!existingByExId.has(re.exerciseId)) {
+        existingByExId.set(re.exerciseId, re)
+      }
+    }
+  }
+
+  return [...exercises]
+    .sort((a, b) => a.order - b.order)
+    .map((we, idx) => ({
+      exerciseId: we.exerciseId,
+      order: idx,
+      targetSets: Math.max(1, we.sets.length),
+      targetReps: existingByExId.get(we.exerciseId)?.targetReps ?? '8-10',
+      restSeconds: we.restSeconds,
+    }))
+}
+
+export function hasRoutineChanged(
+  routine: Routine,
+  exercises: HydratedWorkoutExercise[],
+): boolean {
+  const sortedRoutine = [...routine.exercises].sort((a, b) => a.order - b.order)
+  const sortedWorkout = [...exercises].sort((a, b) => a.order - b.order)
+
+  if (sortedRoutine.length !== sortedWorkout.length) return true
+
+  return sortedRoutine.some((re, idx) => {
+    const we = sortedWorkout[idx]
+    return (
+      re.exerciseId !== we.exerciseId ||
+      Math.max(1, re.targetSets) !== Math.max(1, we.sets.length) ||
+      re.restSeconds !== we.restSeconds
+    )
+  })
+}
+
+export async function updateRoutineExercises(
+  routineId: number,
+  exercises: RoutineExercise[],
+): Promise<void> {
+  await db.routines.update(routineId, {
+    exercises,
+    updatedAt: Date.now(),
+  })
 }
 
 export function getLocalDateString(d = new Date()): string {

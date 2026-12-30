@@ -1,11 +1,9 @@
 import { NavLink } from 'react-router-dom'
-import { Dumbbell, History, LayoutTemplate, TrendingUp, User } from 'lucide-react'
+import { Dumbbell, History, User } from 'lucide-react'
 
 const TABS = [
   { to: '/', icon: Dumbbell, label: 'Workout' },
-  { to: '/routines', icon: LayoutTemplate, label: 'Routines' },
   { to: '/history', icon: History, label: 'History' },
-  { to: '/progress', icon: TrendingUp, label: 'Progress' },
   { to: '/profile', icon: User, label: 'Profile' },
 ] as const
 

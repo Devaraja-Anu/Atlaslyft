@@ -1,4 +1,5 @@
 import { type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { X } from 'lucide-react'
 
@@ -202,7 +203,7 @@ export function Sheet({
   title: string
   children: ReactNode
 }) {
-  return (
+  const content = (
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
@@ -219,7 +220,7 @@ export function Sheet({
             exit={{ opacity: 0, y: 40 }}
             className="relative z-10 w-full max-w-lg max-h-[88dvh] flex flex-col bg-(--surface) border border-(--border) border-t-2 border-t-(--accent) overflow-hidden shadow-2xl"
           >
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-(--border)">
+            <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-(--border)">
               <h3
                 className="text-xl font-black uppercase tracking-wider"
                 style={{ fontFamily: 'var(--font-display)' }}
@@ -227,6 +228,7 @@ export function Sheet({
                 {title}
               </h3>
               <button
+                type="button"
                 onClick={onClose}
                 className="p-1.5 rounded-xs text-(--muted) hover:text-(--text) hover:bg-white/5 cursor-pointer"
                 aria-label="Close"
@@ -234,12 +236,17 @@ export function Sheet({
                 <X size={18} />
               </button>
             </div>
-            <div className="overflow-y-auto p-5">{children}</div>
+            <div className="overflow-y-auto p-4 sm:p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+              {children}
+            </div>
           </motion.div>
         </div>
       )}
     </AnimatePresence>
   )
+
+  if (typeof document === 'undefined') return content
+  return createPortal(content, document.body)
 }
 
 export function ConfirmDialog({
@@ -249,6 +256,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
   variant = 'primary',
 }: {
   open: boolean
@@ -257,6 +265,7 @@ export function ConfirmDialog({
   title: string
   message: string
   confirmLabel?: string
+  cancelLabel?: string
   variant?: 'primary' | 'danger'
 }) {
   const topBorder = variant === 'danger' ? 'border-t-rose-500' : 'border-t-(--accent)'
@@ -294,7 +303,7 @@ export function ConfirmDialog({
               <p className="mt-2 text-xs font-mono text-(--muted) leading-relaxed">{message}</p>
               <div className="mt-5 flex justify-end gap-2">
                 <Btn variant="secondary" size="sm" onClick={onClose}>
-                  Cancel
+                  {cancelLabel}
                 </Btn>
                 <Btn
                   variant={variant}

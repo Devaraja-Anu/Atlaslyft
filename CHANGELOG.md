@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-30 — Unified Pages, Minimizable Workout & Mid-Workout Program Updates
+
+### Added
+- **Minimizable Active Workout (`src/providers/WorkoutUIContext.ts`, `src/providers/WorkoutUIProvider.tsx`, `src/hooks/useWorkoutUI.ts`, `src/components/ActiveWorkout.tsx`, `src/components/ActiveWorkoutMiniBar.tsx`)**: Added a minimize button (`ChevronDown`) to `ActiveWorkout`, lifted `useRestTimer` into `WorkoutUIProvider` so rest countdowns continue in the background, and enabled `ActiveWorkoutMiniBar` on `/` when minimized.
+- **Exercise Removal Confirmation (`src/components/ActiveWorkout.tsx`)**: Added a `ConfirmDialog` before removing an exercise and its sets from an active session.
+- **Mid-Workout Program Update Prompt (`src/db/db.ts`, `src/providers/WorkoutUIProvider.tsx`, `src/components/ActiveWorkout.tsx`, `src/components/ui.tsx`, `src/db/db.test.ts`)**: Detecting changes to exercises, order, set counts, or rest timers in routine-backed workouts (`hasRoutineChanged`, `buildRoutineExercisesFromWorkout`, `updateRoutineExercises`) and prompting after finishing to save the modified version back to the routine.
+
+### Changed
+- **Merged Workout & Routines (`src/pages/WorkoutPage.tsx`, `src/components/BottomNav.tsx`, `src/App.tsx`)**: Combined `RoutinesPage` (custom routines, starter programs, expandable `RoutineCard`, and routine creator `Sheet`) into `WorkoutPage`, redirected `/routines` to `/`, and deleted `src/pages/RoutinesPage.tsx`.
+- **Merged Profile & Progress (`src/pages/ProfilePage.tsx`, `src/components/BottomNav.tsx`, `src/App.tsx`)**: Consolidated `ProgressPage` into `ProfilePage` as a hub (`/profile`) with sub-views (`/profile/stats`, `/profile/preferences`, `/profile/data`), redirected `/progress` to `/profile/stats`, reduced `BottomNav` to 3 tabs (`Workout`, `History`, `Profile`), and deleted `src/pages/ProgressPage.tsx`.
+
+## 2026-12-30 — Exercise Reordering, Mobile Pickers & Icon Cleanup
+
+### Added
+- **Touch & Drag Exercise Reordering (`src/components/ActiveWorkout.tsx`, `src/db/db.ts`, `src/db/db.test.ts`)**: Added `Reorder.Group` / `Reorder.Item` exercise reordering with both the `GripVertical` handle and exercise title header draggable, immediate light Safety Orange press-and-hold highlight (`useGrabHighlight`), `reorderWorkoutExercises` persistence, and unit test coverage.
+- **Set Type Picker Drawer (`src/components/ActiveWorkout.tsx`)**: Replaced tap-to-cycle set types with `SetTypePicker` using `Sheet` to display **Normal**, **Warmup**, **Drop Set**, and **Failure** with clear descriptions.
+
+### Changed
+- **Portal-Backed Mobile Drawers (`src/components/ui.tsx`, `src/components/ActiveWorkout.tsx`)**: Rendered `Sheet` and `RpePicker` into `document.body` via `createPortal` with `safe-area-inset-bottom` padding so drawers/modals anchor to the viewport instead of transformed `Reorder.Item` cards on mobile.
+- **Consistent Delete Icons (`src/pages/ProfilePage.tsx`, `src/pages/RoutinesPage.tsx`)**: Replaced all remaining `Trash2` icons with `X` to match the set row action style.
+
 ## 2026-12-30 — Brand Identity & PWA Icons
 
 ### Added
