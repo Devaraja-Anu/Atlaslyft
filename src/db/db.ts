@@ -1,10 +1,14 @@
 import Dexie, { type Table } from 'dexie'
+import { format, startOfWeek, subWeeks } from 'date-fns'
+import { MUSCLE_CATEGORIES, MUSCLE_CATEGORY_LABELS, MUSCLE_TO_CATEGORY } from '../lib/muscles'
 import type {
   AppSettings,
   Equipment,
   Exercise,
+  ExercisePRBaseline,
   HydratedWorkout,
   HydratedWorkoutExercise,
+  MuscleCategory,
   MuscleGroup,
   PRData,
   Routine,
@@ -26,6 +30,8 @@ class AtlaslyftDB extends Dexie {
 
   constructor() {
     super('AtlaslyftDB')
+    // Future schema changes must add a new this.version(N).stores(...).upgrade(...)
+    // block rather than modifying version(1) so existing mobile installs migrate safely.
     this.version(1).stores({
       exercises: '++id, name, primaryMuscle, equipment, isCustom',
       workouts: '++id, status, routineId, startedAt, finishedAt',
@@ -409,10 +415,11 @@ export async function hydrateWorkout(workout: Workout): Promise<HydratedWorkout>
   const exIds = [...new Set(wes.map((we) => we.exerciseId))]
   const weIds = wes.map((we) => we.id!).filter(Boolean)
 
-  const [exList, allSets, prevLists] = await Promise.all([
+  const [exList, allSets, prevLists, prBaselines] = await Promise.all([
     db.exercises.bulkGet(exIds),
     db.sets.where('workoutExerciseId').anyOf(weIds).toArray(),
     Promise.all(wes.map((we) => getPreviousExerciseSets(we.exerciseId, workout.startedAt))),
+    getExercisePRBaselines(exIds, workout.startedAt),
   ])
 
   const exMap = new Map<number, Exercise>()
@@ -432,6 +439,7 @@ export async function hydrateWorkout(workout: Workout): Promise<HydratedWorkout>
     exercise: exMap.get(we.exerciseId) ?? deletedExerciseFallback(we.exerciseId),
     sets: (setsByWe.get(we.id!) ?? []).sort((a, b) => a.order - b.order),
     previousSets: prevLists[idx] ?? [],
+    previousPR: prBaselines.get(we.exerciseId),
   }))
 
   return { ...workout, exercises }
@@ -523,6 +531,7 @@ export async function getPR(exerciseId: number): Promise<PRData> {
 
   for (const { sets } of history) {
     for (const s of sets) {
+      if (s.type === 'warmup') continue
       const w = s.weight ?? 0
       const r = s.reps ?? 0
       if (w > bestWeight) bestWeight = w
@@ -533,6 +542,284 @@ export async function getPR(exerciseId: number): Promise<PRData> {
     }
   }
   return { bestWeight, bestVolume, bestE1RM }
+}
+
+function getSetPRMetric(set: WorkoutSet): { kind: 'e1rm' | 'reps'; value: number } | null {
+  if (!set.completed || set.type === 'warmup') return null
+  const w = set.weight ?? 0
+  const r = set.reps ?? 0
+  if (r <= 0) return null
+  if (w > 0) return { kind: 'e1rm', value: calcE1RM(w, r) }
+  return { kind: 'reps', value: r }
+}
+
+export function updatePRBaseline(
+  baseline: ExercisePRBaseline,
+  sets: WorkoutSet[],
+): ExercisePRBaseline {
+  let { hasHistory, bestE1RM, bestRepsAtZeroWeight } = baseline
+  for (const s of sets) {
+    const metric = getSetPRMetric(s)
+    if (!metric) continue
+    hasHistory = true
+    if (metric.kind === 'e1rm') {
+      if (metric.value > bestE1RM) bestE1RM = metric.value
+    } else if (metric.value > bestRepsAtZeroWeight) {
+      bestRepsAtZeroWeight = metric.value
+    }
+  }
+  return { hasHistory, bestE1RM, bestRepsAtZeroWeight }
+}
+
+export function doesSetBeatPR(set: WorkoutSet, baseline?: ExercisePRBaseline): boolean {
+  if (!baseline?.hasHistory) return false
+  const metric = getSetPRMetric(set)
+  if (!metric) return false
+  if (metric.kind === 'e1rm') {
+    return metric.value > baseline.bestE1RM
+  }
+  return baseline.bestE1RM === 0 && metric.value > baseline.bestRepsAtZeroWeight
+}
+
+export function findWorkoutExercisePRSetId(
+  sets: WorkoutSet[],
+  baseline?: ExercisePRBaseline,
+): number | null {
+  if (!baseline?.hasHistory) return null
+  let bestSetId: number | null = null
+  let bestKind: 'e1rm' | 'reps' | null = null
+  let bestVal = 0
+
+  for (const s of sets) {
+    if (s.id == null || !doesSetBeatPR(s, baseline)) continue
+    const metric = getSetPRMetric(s)!
+    if (metric.kind === 'e1rm') {
+      if (bestKind !== 'e1rm' || metric.value > bestVal) {
+        bestKind = 'e1rm'
+        bestVal = metric.value
+        bestSetId = s.id
+      }
+    } else if (bestKind === null && metric.value > bestVal) {
+      bestKind = 'reps'
+      bestVal = metric.value
+      bestSetId = s.id
+    }
+  }
+  return bestSetId
+}
+
+export async function getExercisePRBaselines(
+  exerciseIds: number[],
+  beforeStartedAt: number,
+): Promise<Map<number, ExercisePRBaseline>> {
+  const result = new Map<number, ExercisePRBaseline>()
+  if (exerciseIds.length === 0) return result
+
+  const priorWorkouts = await db.workouts
+    .where('status')
+    .equals('completed')
+    .and((w) => w.startedAt < beforeStartedAt)
+    .toArray()
+
+  if (priorWorkouts.length === 0) {
+    for (const id of exerciseIds) {
+      result.set(id, { hasHistory: false, bestE1RM: 0, bestRepsAtZeroWeight: 0 })
+    }
+    return result
+  }
+
+  const validWIds = new Set(priorWorkouts.map((w) => w.id!).filter(Boolean))
+  const wes = await db.workoutExercises.where('exerciseId').anyOf(exerciseIds).toArray()
+  const priorWes = wes.filter((we) => validWIds.has(we.workoutId))
+  const weIds = priorWes.map((we) => we.id!).filter(Boolean)
+  const sets = weIds.length
+    ? await db.sets.where('workoutExerciseId').anyOf(weIds).toArray()
+    : []
+
+  const setsByWe = new Map<number, WorkoutSet[]>()
+  for (const s of sets) {
+    const arr = setsByWe.get(s.workoutExerciseId)
+    if (arr) arr.push(s)
+    else setsByWe.set(s.workoutExerciseId, [s])
+  }
+
+  for (const id of exerciseIds) {
+    result.set(id, { hasHistory: false, bestE1RM: 0, bestRepsAtZeroWeight: 0 })
+  }
+
+  for (const we of priorWes) {
+    const prev = result.get(we.exerciseId)!
+    result.set(we.exerciseId, updatePRBaseline(prev, setsByWe.get(we.id!) ?? []))
+  }
+
+  return result
+}
+
+export function evaluateWorkoutPRs(
+  workouts: HydratedWorkout[],
+): Map<number, Set<number>> {
+  const sorted = [...workouts].sort((a, b) => a.startedAt - b.startedAt)
+  const baselines = new Map<number, ExercisePRBaseline>()
+  const prSetsByWorkout = new Map<number, Set<number>>()
+
+  for (const w of sorted) {
+    if (w.id == null) continue
+    const prSetIds = new Set<number>()
+    const setsToApply = new Map<number, WorkoutSet[]>()
+
+    for (const we of w.exercises) {
+      const baseline = baselines.get(we.exerciseId) ?? {
+        hasHistory: false,
+        bestE1RM: 0,
+        bestRepsAtZeroWeight: 0,
+      }
+      const prSetId = findWorkoutExercisePRSetId(we.sets, baseline)
+      if (prSetId != null) prSetIds.add(prSetId)
+
+      const existing = setsToApply.get(we.exerciseId)
+      if (existing) existing.push(...we.sets)
+      else setsToApply.set(we.exerciseId, [...we.sets])
+    }
+
+    for (const [exId, exSets] of setsToApply) {
+      const prev = baselines.get(exId) ?? {
+        hasHistory: false,
+        bestE1RM: 0,
+        bestRepsAtZeroWeight: 0,
+      }
+      baselines.set(exId, updatePRBaseline(prev, exSets))
+    }
+
+    prSetsByWorkout.set(w.id, prSetIds)
+  }
+
+  return prSetsByWorkout
+}
+
+export async function getCompletedWorkoutsHydrated(): Promise<HydratedWorkout[]> {
+  const completed = await db.workouts.where('status').equals('completed').toArray()
+  if (completed.length === 0) return []
+  completed.sort((a, b) => b.startedAt - a.startedAt)
+
+  const wIds = completed.map((w) => w.id!).filter(Boolean)
+  const wes = await db.workoutExercises.where('workoutId').anyOf(wIds).toArray()
+  const weIds = wes.map((we) => we.id!).filter(Boolean)
+  const exIds = [...new Set(wes.map((we) => we.exerciseId))]
+
+  const [exList, allSets] = await Promise.all([
+    exIds.length ? db.exercises.bulkGet(exIds) : Promise.resolve([]),
+    weIds.length ? db.sets.where('workoutExerciseId').anyOf(weIds).toArray() : Promise.resolve([]),
+  ])
+
+  const exMap = new Map<number, Exercise>()
+  for (const ex of exList) {
+    if (ex?.id != null) exMap.set(ex.id, ex)
+  }
+
+  const setsByWe = new Map<number, WorkoutSet[]>()
+  for (const s of allSets) {
+    const arr = setsByWe.get(s.workoutExerciseId)
+    if (arr) arr.push(s)
+    else setsByWe.set(s.workoutExerciseId, [s])
+  }
+
+  const wesByW = new Map<number, HydratedWorkoutExercise[]>()
+  for (const we of wes) {
+    const hydrated: HydratedWorkoutExercise = {
+      ...we,
+      exercise: exMap.get(we.exerciseId) ?? deletedExerciseFallback(we.exerciseId),
+      sets: (setsByWe.get(we.id!) ?? []).sort((a, b) => a.order - b.order),
+      previousSets: [],
+    }
+    const arr = wesByW.get(we.workoutId)
+    if (arr) arr.push(hydrated)
+    else wesByW.set(we.workoutId, [hydrated])
+  }
+
+  return completed.map((w) => ({
+    ...w,
+    exercises: (wesByW.get(w.id!) ?? []).sort((a, b) => a.order - b.order),
+  }))
+}
+
+export function calcWeeklyStreak(
+  workouts: Pick<Workout, 'startedAt'>[],
+  now = Date.now(),
+): number {
+  if (workouts.length === 0) return 0
+  const weekStarts = new Set(
+    workouts.map((w) => startOfWeek(w.startedAt, { weekStartsOn: 1 }).getTime()),
+  )
+  let cursor = startOfWeek(now, { weekStartsOn: 1 })
+  if (!weekStarts.has(cursor.getTime())) {
+    cursor = subWeeks(cursor, 1)
+    if (!weekStarts.has(cursor.getTime())) return 0
+  }
+  let streak = 0
+  while (weekStarts.has(cursor.getTime())) {
+    streak++
+    cursor = subWeeks(cursor, 1)
+  }
+  return streak
+}
+
+export function calcWeeklyVolumeSeries(
+  workouts: HydratedWorkout[],
+  weeks = 8,
+  now = Date.now(),
+): Array<{ label: string; volume: number; workouts: number }> {
+  const currentWeek = startOfWeek(now, { weekStartsOn: 1 })
+  const buckets = new Map<number, { label: string; volume: number; workouts: number }>()
+  const orderedKeys: number[] = []
+
+  for (let i = weeks - 1; i >= 0; i--) {
+    const wk = subWeeks(currentWeek, i)
+    const key = wk.getTime()
+    orderedKeys.push(key)
+    buckets.set(key, { label: format(wk, 'MMM d'), volume: 0, workouts: 0 })
+  }
+
+  for (const w of workouts) {
+    const key = startOfWeek(w.startedAt, { weekStartsOn: 1 }).getTime()
+    const bucket = buckets.get(key)
+    if (!bucket) continue
+    bucket.workouts++
+    for (const ex of w.exercises) {
+      for (const s of ex.sets) {
+        bucket.volume += calcSetVolume(s)
+      }
+    }
+  }
+
+  return orderedKeys.map((k) => {
+    const b = buckets.get(k)!
+    return { ...b, volume: Math.round(b.volume) }
+  })
+}
+
+export function calcMuscleSetDistribution(
+  workouts: HydratedWorkout[],
+  days: number | null,
+  now = Date.now(),
+): Array<{ category: MuscleCategory; label: string; sets: number }> {
+  const cutoff = days != null ? now - days * 86400000 : -Infinity
+  const counts = new Map<MuscleCategory, number>()
+  for (const cat of MUSCLE_CATEGORIES) counts.set(cat, 0)
+
+  for (const w of workouts) {
+    if (w.startedAt < cutoff) continue
+    for (const ex of w.exercises) {
+      const cat = MUSCLE_TO_CATEGORY[ex.exercise.primaryMuscle] ?? 'cardio_other'
+      const workingCount = ex.sets.filter((s) => s.completed && s.type !== 'warmup').length
+      counts.set(cat, (counts.get(cat) ?? 0) + workingCount)
+    }
+  }
+
+  return MUSCLE_CATEGORIES.map((category) => ({
+    category,
+    label: MUSCLE_CATEGORY_LABELS[category],
+    sets: counts.get(category) ?? 0,
+  })).sort((a, b) => b.sets - a.sets)
 }
 
 export async function exportAllData() {

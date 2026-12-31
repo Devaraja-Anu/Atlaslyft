@@ -6,10 +6,15 @@ import {
   buildRoutineExercisesFromWorkout,
   calcAverageWorkingRPE,
   calcE1RM,
+  calcMuscleSetDistribution,
+  calcWeeklyStreak,
+  calcWeeklyVolumeSeries,
   calcWorkoutCompletion,
   db,
   discardWorkout,
   ensureSeeded,
+  evaluateWorkoutPRs,
+  findWorkoutExercisePRSetId,
   finishWorkout,
   getPreviousExerciseSets,
   getPR,
@@ -173,5 +178,102 @@ describe('AtlaslyftDB', () => {
     const updatedRoutine = (await db.routines.get(routine.id!))!
     expect(updatedRoutine.exercises.length).toBe(routine.exercises.length - 1)
     expect(hasRoutineChanged(updatedRoutine, modifiedHydrated.exercises)).toBe(false)
+  })
+
+  it('tracks e1RM PRs chronologically, excludes warmups, and supports bodyweight rep PRs', async () => {
+    const allEx = await db.exercises.toArray()
+    const bench = allEx.find((e) => e.equipment === 'barbell') ?? allEx[0]
+    const pullup = allEx.find((e) => e.equipment === 'bodyweight') ?? allEx[1]
+
+    // Session 1: establishes baseline (warmups excluded, no PRs yet)
+    const w1 = await startEmptyWorkout('Session 1')
+    await db.workouts.update(w1.id!, { startedAt: 1000 })
+    const we1 = await addExerciseToWorkout(w1.id!, bench.id!, 2)
+    const s1 = await db.sets.where('workoutExerciseId').equals(we1.id!).sortBy('order')
+    await updateSet(s1[0].id!, { type: 'warmup', weight: 150, reps: 5, completed: true })
+    await updateSet(s1[1].id!, { type: 'normal', weight: 100, reps: 5, completed: true }) // e1RM 116.7
+
+    const we1Bw = await addExerciseToWorkout(w1.id!, pullup.id!, 1)
+    const s1Bw = await db.sets.where('workoutExerciseId').equals(we1Bw.id!).sortBy('order')
+    await updateSet(s1Bw[0].id!, { type: 'normal', weight: 0, reps: 8, completed: true })
+    await finishWorkout(w1.id!)
+
+    // Session 2: beats bench e1RM (peak set only) and bodyweight reps
+    const w2 = await startEmptyWorkout('Session 2')
+    await db.workouts.update(w2.id!, { startedAt: 2000 })
+    const we2 = await addExerciseToWorkout(w2.id!, bench.id!, 2)
+    const s2 = await db.sets.where('workoutExerciseId').equals(we2.id!).sortBy('order')
+    await updateSet(s2[0].id!, { type: 'normal', weight: 100, reps: 6, completed: true }) // e1RM 120
+    await updateSet(s2[1].id!, { type: 'normal', weight: 105, reps: 5, completed: true }) // e1RM 122.5 (peak)
+
+    const we2Bw = await addExerciseToWorkout(w2.id!, pullup.id!, 1)
+    const s2Bw = await db.sets.where('workoutExerciseId').equals(we2Bw.id!).sortBy('order')
+    await updateSet(s2Bw[0].id!, { type: 'normal', weight: 0, reps: 10, completed: true })
+
+    const hydratedW2 = await hydrateWorkout((await db.workouts.get(w2.id!))!)
+    expect(hydratedW2.exercises[0].previousPR).toEqual({
+      hasHistory: true,
+      bestE1RM: calcE1RM(100, 5),
+      bestRepsAtZeroWeight: 0,
+    })
+    expect(
+      findWorkoutExercisePRSetId(hydratedW2.exercises[0].sets, hydratedW2.exercises[0].previousPR),
+    ).toBe(s2[1].id!)
+    expect(
+      findWorkoutExercisePRSetId(hydratedW2.exercises[1].sets, hydratedW2.exercises[1].previousPR),
+    ).toBe(s2Bw[0].id!)
+
+    await finishWorkout(w2.id!)
+
+    const hydratedW1 = await hydrateWorkout((await db.workouts.get(w1.id!))!)
+    const prMap = evaluateWorkoutPRs([hydratedW2, hydratedW1])
+    expect(prMap.get(w1.id!)?.size).toBe(0)
+    expect([...(prMap.get(w2.id!) ?? [])].sort()).toEqual([s2[1].id!, s2Bw[0].id!].sort())
+  })
+
+  it('computes weekly streak, weekly volume series, and muscle set distribution', async () => {
+    const day = 86400000
+    const now = new Date('2026-12-30T12:00:00').getTime() // Wednesday
+
+    expect(
+      calcWeeklyStreak(
+        [
+          { startedAt: now - 7 * day },
+          { startedAt: now - 14 * day },
+        ],
+        now,
+      ),
+    ).toBe(2)
+
+    expect(
+      calcWeeklyStreak(
+        [
+          { startedAt: now },
+          { startedAt: now - 7 * day },
+          { startedAt: now - 21 * day }, // gap at -14d
+        ],
+        now,
+      ),
+    ).toBe(2)
+
+    const allEx = await db.exercises.toArray()
+    const chestEx = allEx.find((e) => e.primaryMuscle === 'chest')!
+    const w = await startEmptyWorkout('Chest Day')
+    await db.workouts.update(w.id!, { startedAt: now - 2 * day })
+    const we = await addExerciseToWorkout(w.id!, chestEx.id!, 2)
+    const sets = await db.sets.where('workoutExerciseId').equals(we.id!).sortBy('order')
+    await updateSet(sets[0].id!, { type: 'warmup', weight: 40, reps: 10, completed: true })
+    await updateSet(sets[1].id!, { type: 'normal', weight: 80, reps: 10, completed: true })
+    await finishWorkout(w.id!)
+
+    const hydrated = await hydrateWorkout((await db.workouts.get(w.id!))!)
+    const weekly = calcWeeklyVolumeSeries([hydrated], 4, now)
+    expect(weekly).toHaveLength(4)
+    expect(weekly[3].volume).toBe(40 * 10 + 80 * 10)
+    expect(weekly[3].workouts).toBe(1)
+
+    const muscles = calcMuscleSetDistribution([hydrated], 7, now)
+    const chest = muscles.find((m) => m.category === 'chest')!
+    expect(chest.sets).toBe(1) // warmup excluded from working sets
   })
 })

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-31 — PR Tracking & Expanded Stats Analytics
+
+### Added
+- **e1RM PR Tracking & Live Indicators (`src/types.ts`, `src/db/db.ts`, `src/components/ActiveWorkout.tsx`, `src/pages/HistoryPage.tsx`, `src/db/db.test.ts`)**: Added chronological e1RM-based PR evaluation (`getExercisePRBaselines`, `findWorkoutExercisePRSetId`, `evaluateWorkoutPRs`, `doesSetBeatPR`) with `0`-weight bodyweight rep-PR fallback and warmup exclusion. Added prior `PR` targets, peak-set `PR` trophy badges, and live `NEW PR` toast alerts in `ActiveWorkout`, plus PR count badges and highlighted PR sets in `HistoryPage`.
+- **Expanded Stats Analytics (`src/db/db.ts`, `src/pages/ProfilePage.tsx`, `src/db/db.test.ts`)**: Added `calcWeeklyStreak`, `calcWeeklyVolumeSeries`, `calcMuscleSetDistribution`, and `getCompletedWorkoutsHydrated`. Added **Week Streak**, **Weekly Volume (8W)** bar chart, **Sets per Muscle Group** (`7D` / `30D` / `ALL`), per-exercise PR summary cards (`Best e1RM`, `Best Weight`, `Best Set Vol`), and **Est. 1RM** / **Volume** / **Max Weight** chart toggles in `/profile/stats`.
+
 ## 2026-12-30 — Unified Pages, Minimizable Workout & Mid-Workout Program Updates
 
 ### Added

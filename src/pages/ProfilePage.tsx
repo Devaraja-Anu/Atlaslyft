@@ -5,6 +5,8 @@ import { format } from 'date-fns'
 import {
   Area,
   AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
   ResponsiveContainer,
   Tooltip,
@@ -16,6 +18,7 @@ import {
   ChevronRight,
   Database,
   Download,
+  RefreshCw,
   Sliders,
   TrendingUp,
   Trophy,
@@ -25,9 +28,14 @@ import {
 } from 'lucide-react'
 import {
   calcE1RM,
+  calcMuscleSetDistribution,
   calcSetVolume,
+  calcWeeklyStreak,
+  calcWeeklyVolumeSeries,
   db,
+  getCompletedWorkoutsHydrated,
   getExerciseHistory,
+  getPR,
   getSettings,
   updateSettings,
 } from '../db/db'
@@ -35,7 +43,8 @@ import { clearWorkoutHistory, seedSampleHistory } from '../db/seedHistory'
 import { exportCSV, exportJSON, importJSON } from '../lib/export'
 import { useToast } from '../hooks/useToast'
 import { Btn, Card, CrosshairDivider, Input, SectionLabel, TelemetryHeader } from '../components/ui'
-import type { WeightUnit } from '../types'
+import WorkoutCalendar from '../components/WorkoutCalendar'
+import type { PRData, WeightUnit } from '../types'
 
 export default function ProfilePage() {
   return (
@@ -50,6 +59,8 @@ export default function ProfilePage() {
 
 function ProfileHub() {
   const navigate = useNavigate()
+  const toast = useToast()
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
   const settings = useLiveQuery(() => getSettings(), [])
   const unit = settings?.unit ?? 'kg'
 
@@ -82,6 +93,10 @@ function ProfileHub() {
         </div>
 
         <CrosshairDivider className="mt-5" />
+        <SectionLabel>Training Calendar</SectionLabel>
+        <WorkoutCalendar workouts={workouts} unit={unit} />
+
+        <CrosshairDivider className="mt-5" />
         <SectionLabel>Modules</SectionLabel>
 
         <div className="flex flex-col gap-2.5">
@@ -104,6 +119,54 @@ function ProfileHub() {
             onClick={() => navigate('/profile/data')}
           />
         </div>
+
+        <CrosshairDivider className="mt-5" />
+        <SectionLabel>App</SectionLabel>
+
+        <Card className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-bold uppercase tracking-wide text-(--text)">
+              Atlaslyft v{__APP_VERSION__}
+            </p>
+            <p className="font-mono text-[10px] uppercase tracking-wider text-(--muted)">
+              Offline PWA · Local Storage
+            </p>
+          </div>
+          <Btn
+            variant="secondary"
+            size="sm"
+            disabled={checkingUpdate}
+            onClick={() => {
+              setCheckingUpdate(true)
+              void (async () => {
+                try {
+                  if (!('serviceWorker' in navigator)) {
+                    toast('Service worker not supported')
+                    return
+                  }
+                  const reg = await navigator.serviceWorker.getRegistration()
+                  if (!reg) {
+                    toast('Updates require a production install')
+                    return
+                  }
+                  await reg.update()
+                  if (reg.waiting || reg.installing) {
+                    toast('Update found — ready to reload')
+                  } else {
+                    toast('Atlaslyft is up to date')
+                  }
+                } catch {
+                  toast('Could not check for updates (offline)')
+                } finally {
+                  setCheckingUpdate(false)
+                }
+              })()
+            }}
+          >
+            <RefreshCw size={13} className={checkingUpdate ? 'animate-spin' : undefined} />
+            Check Updates
+          </Btn>
+        </Card>
       </div>
     </div>
   )
@@ -126,7 +189,10 @@ function HubButton({
       onClick={onClick}
       className="w-full text-left cursor-pointer group"
     >
-      <Card className="flex items-center justify-between gap-3 transition-colors group-hover:border-(--accent)/60">
+      <Card
+        className="flex items-center justify-between gap-3"
+        outerClassName="transition-colors group-hover:bg-(--accent)/60"
+      >
         <div className="flex items-center gap-3 min-w-0">
           <div className="p-2.5 bg-(--surface2) border border-(--border) text-(--accent) shrink-0">
             {icon}
@@ -163,40 +229,71 @@ function StatsView() {
   const unit = settings?.unit ?? 'kg'
 
   const exercises = useLiveQuery(() => db.exercises.orderBy('name').toArray(), []) ?? []
-  const workouts =
-    useLiveQuery(() => db.workouts.where('status').equals('completed').toArray(), []) ?? []
-  const setsQuery = useLiveQuery(() => db.sets.toArray(), [])
-  const sets = useMemo(() => setsQuery ?? [], [setsQuery])
+  const hydratedWorkoutsQuery = useLiveQuery(() => getCompletedWorkoutsHydrated(), [])
+  const workouts = useMemo(() => hydratedWorkoutsQuery ?? [], [hydratedWorkoutsQuery])
 
-  const completedSets = useMemo(() => sets.filter((s) => s.completed), [sets])
-  const totalVol = useMemo(
-    () => completedSets.reduce((acc, s) => acc + calcSetVolume(s), 0),
-    [completedSets],
+  const { completedSetsCount, totalVol } = useMemo(() => {
+    let count = 0
+    let vol = 0
+    for (const w of workouts) {
+      for (const ex of w.exercises) {
+        for (const s of ex.sets) {
+          if (s.completed) {
+            count++
+            vol += calcSetVolume(s)
+          }
+        }
+      }
+    }
+    return { completedSetsCount: count, totalVol: vol }
+  }, [workouts])
+
+  const weeklyStreak = useMemo(() => calcWeeklyStreak(workouts), [workouts])
+  const weeklyVolume = useMemo(() => calcWeeklyVolumeSeries(workouts, 8), [workouts])
+
+  const [muscleRangeDays, setMuscleRangeDays] = useState<number | null>(7)
+  const muscleDistribution = useMemo(
+    () => calcMuscleSetDistribution(workouts, muscleRangeDays),
+    [workouts, muscleRangeDays],
   )
+  const maxMuscleSets = Math.max(1, ...muscleDistribution.map((m) => m.sets))
 
   const [selectedExId, setSelectedExId] = useState<number | ''>('')
+  const [trendMetric, setTrendMetric] = useState<'bestE1RM' | 'volume' | 'maxWeight'>('bestE1RM')
   const [chartPoints, setChartPoints] = useState<
-    Array<{ label: string; volume: number; bestE1RM: number }>
+    Array<{ label: string; volume: number; bestE1RM: number; maxWeight: number }>
   >([])
+  const [exercisePR, setExercisePR] = useState<PRData | null>(null)
 
   useEffect(() => {
     if (!selectedExId) return
-    getExerciseHistory(Number(selectedExId), 20).then((hist) => {
+    const exId = Number(selectedExId)
+    Promise.all([getExerciseHistory(exId, 20), getPR(exId)]).then(([hist, pr]) => {
       const pts = [...hist].reverse().map(({ workout, sets: wSets }) => {
         const vol = wSets.reduce((acc, s) => acc + calcSetVolume(s), 0)
         const bestE1RM = wSets.reduce(
           (best, s) => Math.max(best, calcE1RM(s.weight ?? 0, s.reps ?? 0)),
           0,
         )
+        const maxWeight = wSets.reduce((best, s) => Math.max(best, s.weight ?? 0), 0)
         return {
           label: format(workout.startedAt, 'MMM d'),
           volume: Math.round(vol),
           bestE1RM,
+          maxWeight,
         }
       })
       setChartPoints(pts)
+      setExercisePR(pr)
     })
   }, [selectedExId])
+
+  const trendMetricLabel =
+    trendMetric === 'bestE1RM'
+      ? `Est. 1RM (${unit})`
+      : trendMetric === 'volume'
+        ? `Volume (${unit})`
+        : `Max Weight (${unit})`
 
   return (
     <div className="min-h-dvh pb-28">
@@ -208,11 +305,95 @@ function StatsView() {
       />
 
       <div className="px-4 pt-4 max-w-2xl mx-auto">
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <StatCard label="Workouts" value={workouts.length} />
-          <StatCard label="Sets Done" value={completedSets.length} />
+          <StatCard label="Sets Done" value={completedSetsCount} />
           <StatCard label={`Vol (${unit})`} value={`${(totalVol / 1000).toFixed(1)}k`} />
+          <StatCard label="Week Streak" value={`${weeklyStreak}w`} />
         </div>
+
+        <SectionLabel>Weekly Volume (8W)</SectionLabel>
+        <Card>
+          {workouts.length > 0 ? (
+            <div className="h-44">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={weeklyVolume}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                  <XAxis dataKey="label" stroke="#7e8287" fontSize={10} />
+                  <YAxis stroke="#7e8287" fontSize={10} width={44} />
+                  <Tooltip
+                    contentStyle={{
+                      background: '#1b1c1e',
+                      border: '1px solid #2c2e32',
+                      borderRadius: 2,
+                      fontSize: 12,
+                      fontFamily: 'var(--font-mono)',
+                    }}
+                  />
+                  <Bar dataKey="volume" name={`Volume (${unit})`} fill="#f15a29" radius={[2, 2, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <p className="text-xs text-(--muted) text-center py-6">
+              Complete a workout to see weekly volume trends.
+            </p>
+          )}
+        </Card>
+
+        <SectionLabel>Sets per Muscle Group</SectionLabel>
+        <Card>
+          <div className="flex items-center justify-between mb-3">
+            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-(--muted)">
+              Working Sets
+            </span>
+            <div className="flex items-center gap-1">
+              {[
+                { label: '7D', value: 7 },
+                { label: '30D', value: 30 },
+                { label: 'ALL', value: null },
+              ].map((opt) => {
+                const active = muscleRangeDays === opt.value
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => setMuscleRangeDays(opt.value)}
+                    className={`px-2 py-0.5 rounded-xs font-mono text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-(--accent) text-[#131415]'
+                        : 'bg-(--surface2) text-(--muted) border border-(--border) hover:text-(--text)'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {muscleDistribution.map((item) => {
+              const pct = item.sets > 0 ? Math.max(4, Math.round((item.sets / maxMuscleSets) * 100)) : 0
+              return (
+                <div key={item.category} className="flex items-center gap-2.5">
+                  <span className="w-28 shrink-0 font-mono text-[11px] text-(--text) truncate">
+                    {item.label}
+                  </span>
+                  <div className="flex-1 h-2 bg-(--surface2) border border-(--border) rounded-xs overflow-hidden">
+                    <div
+                      className="h-full bg-(--accent) transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span className="w-8 text-right font-mono text-xs font-bold tabular-nums text-(--text)">
+                    {item.sets}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        </Card>
 
         <SectionLabel>Exercise Trend</SectionLabel>
         <Card>
@@ -229,39 +410,94 @@ function StatsView() {
             ))}
           </select>
 
-          {selectedExId && chartPoints.length > 0 ? (
-            <div className="h-52 mt-4">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartPoints}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                  <XAxis dataKey="label" stroke="#7e8287" fontSize={11} />
-                  <YAxis stroke="#7e8287" fontSize={11} width={40} />
-                  <Tooltip
-                    contentStyle={{
-                      background: '#1b1c1e',
-                      border: '1px solid #2c2e32',
-                      borderRadius: 2,
-                      fontSize: 12,
-                      fontFamily: 'var(--font-mono)',
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="bestE1RM"
-                    name={`Est. 1RM (${unit})`}
-                    stroke="#f15a29"
-                    fill="#f15a29"
-                    fillOpacity={0.18}
-                    strokeWidth={2}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
+          {selectedExId && exercisePR && (exercisePR.bestE1RM > 0 || exercisePR.bestWeight > 0) && (
+            <div className="grid grid-cols-3 gap-2 mt-3">
+              <div className="bg-(--surface2) border border-(--border) px-2.5 py-2 rounded-xs">
+                <div className="font-mono text-[9px] uppercase tracking-[0.12em] text-(--accent)">
+                  Best e1RM
+                </div>
+                <div className="font-mono text-sm font-bold text-(--text) tabular-nums mt-0.5">
+                  {exercisePR.bestE1RM} {unit}
+                </div>
+              </div>
+              <div className="bg-(--surface2) border border-(--border) px-2.5 py-2 rounded-xs">
+                <div className="font-mono text-[9px] uppercase tracking-[0.12em] text-(--muted)">
+                  Best Weight
+                </div>
+                <div className="font-mono text-sm font-bold text-(--text) tabular-nums mt-0.5">
+                  {exercisePR.bestWeight} {unit}
+                </div>
+              </div>
+              <div className="bg-(--surface2) border border-(--border) px-2.5 py-2 rounded-xs">
+                <div className="font-mono text-[9px] uppercase tracking-[0.12em] text-(--muted)">
+                  Best Set Vol
+                </div>
+                <div className="font-mono text-sm font-bold text-(--text) tabular-nums mt-0.5">
+                  {Math.round(exercisePR.bestVolume)} {unit}
+                </div>
+              </div>
             </div>
+          )}
+
+          {selectedExId && chartPoints.length > 0 ? (
+            <>
+              <div className="flex items-center gap-1 mt-3">
+                {[
+                  { key: 'bestE1RM' as const, label: 'Est. 1RM' },
+                  { key: 'volume' as const, label: 'Volume' },
+                  { key: 'maxWeight' as const, label: 'Max Weight' },
+                ].map((tab) => {
+                  const active = trendMetric === tab.key
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setTrendMetric(tab.key)}
+                      className={`px-2.5 py-1 rounded-xs font-mono text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-(--accent) text-[#131415]'
+                          : 'bg-(--surface2) text-(--muted) border border-(--border) hover:text-(--text)'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="h-52 mt-3">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={chartPoints}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                    <XAxis dataKey="label" stroke="#7e8287" fontSize={11} />
+                    <YAxis stroke="#7e8287" fontSize={11} width={40} />
+                    <Tooltip
+                      contentStyle={{
+                        background: '#1b1c1e',
+                        border: '1px solid #2c2e32',
+                        borderRadius: 2,
+                        fontSize: 12,
+                        fontFamily: 'var(--font-mono)',
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey={trendMetric}
+                      name={trendMetricLabel}
+                      stroke="#f15a29"
+                      fill="#f15a29"
+                      fillOpacity={0.18}
+                      strokeWidth={2}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </>
           ) : (
             <p className="text-xs text-(--muted) text-center py-6">
               {selectedExId
                 ? 'No completed sets logged for this exercise yet.'
-                : 'Choose an exercise to view your Estimated 1RM trend.'}
+                : 'Choose an exercise to view your Estimated 1RM, Volume, and Max Weight trends.'}
             </p>
           )}
         </Card>

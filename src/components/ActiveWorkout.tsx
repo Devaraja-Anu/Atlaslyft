@@ -2,22 +2,26 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AnimatePresence, motion, Reorder, useDragControls } from 'framer-motion'
-import { Check, ChevronDown, Clock, GripVertical, Plus, X } from 'lucide-react'
+import { Check, ChevronDown, Clock, GripVertical, Plus, Trophy, X } from 'lucide-react'
 import {
   addExerciseToWorkout,
   addSetToExercise,
   buildRoutineExercisesFromWorkout,
   calcAverageWorkingRPE,
+  calcE1RM,
   calcWorkoutCompletion,
   db,
   deleteSetAndReorder,
   discardWorkout,
+  doesSetBeatPR,
+  findWorkoutExercisePRSetId,
   finishWorkout,
   getSettings,
   hasRoutineChanged,
   hydrateWorkout,
   removeWorkoutExercise,
   reorderWorkoutExercises,
+  updatePRBaseline,
   updateSet,
   updateWorkoutExercise,
 } from '../db/db'
@@ -196,7 +200,24 @@ export default function ActiveWorkout({ workout }: { workout: Workout }) {
               we={we}
               index={idx}
               unit={unit}
-              onSetCompleted={() => restTimer.start(we.restSeconds)}
+              onSetCompleted={(completedSet) => {
+                restTimer.start(we.restSeconds)
+                if (we.previousPR?.hasHistory) {
+                  const sessionBaseline = updatePRBaseline(
+                    we.previousPR,
+                    we.sets.filter((s) => s.id !== completedSet.id),
+                  )
+                  if (doesSetBeatPR(completedSet, sessionBaseline)) {
+                    const w = completedSet.weight ?? 0
+                    const r = completedSet.reps ?? 0
+                    const detail =
+                      w > 0
+                        ? `${calcE1RM(w, r)} ${unit} e1RM`
+                        : `${r} reps`
+                    toast(`NEW PR · ${we.exercise.name} (${detail})`)
+                  }
+                }
+              }}
               onRemove={() => setExerciseToRemove(we)}
               onDragEnd={async () => {
                 const ids = latestExerciseOrderRef.current
@@ -297,7 +318,7 @@ function WorkoutExerciseCard({
   we: HydratedWorkoutExercise
   index: number
   unit: string
-  onSetCompleted: () => void
+  onSetCompleted: (completedSet: WorkoutSet) => void
   onRemove: () => void
   onDragEnd: () => void
 }) {
@@ -305,6 +326,7 @@ function WorkoutExerciseCard({
   const [isGrabbed, setIsGrabbed] = useGrabHighlight()
 
   const avgRpe = calcAverageWorkingRPE(we.sets)
+  const prSetId = findWorkoutExercisePRSetId(we.sets, we.previousPR)
 
   const cycleRest = async () => {
     const idx = REST_PRESETS.indexOf(we.restSeconds)
@@ -364,6 +386,14 @@ function WorkoutExerciseCard({
               </h3>
               <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-(--muted) mt-0.5">
                 {EQUIPMENT_LABELS[we.exercise.equipment]} / {MUSCLE_LABELS[we.exercise.primaryMuscle]}
+                {we.previousPR?.hasHistory && (we.previousPR.bestE1RM > 0 || we.previousPR.bestRepsAtZeroWeight > 0) && (
+                  <span className="ml-2 text-(--text)">
+                    · PR{' '}
+                    {we.previousPR.bestE1RM > 0
+                      ? `${we.previousPR.bestE1RM} ${unit}`
+                      : `${we.previousPR.bestRepsAtZeroWeight}r`}
+                  </span>
+                )}
                 {avgRpe !== null && (
                   <span className="ml-2 text-(--accent) font-bold">· AVG RPE {avgRpe}</span>
                 )}
@@ -420,6 +450,7 @@ function WorkoutExerciseCard({
               set={s}
               index={idx}
               previousSet={we.previousSets[idx]}
+              isPR={s.id != null && s.id === prSetId}
               onCompleted={onSetCompleted}
             />
           ))}
@@ -428,9 +459,11 @@ function WorkoutExerciseCard({
         <button
           type="button"
           onClick={() => void addSetToExercise(we.id!)}
-          className="mt-2.5 w-full py-2 bg-(--surface2) border border-(--border) hover:bg-white/10 font-mono text-[11px] font-bold uppercase tracking-wider text-(--muted) hover:text-(--text) flex items-center justify-center gap-1.5 chamfer-tl-sm cursor-pointer"
+          className="mt-2.5 w-full p-px chamfer-tl-sm bg-(--border) hover:bg-(--accent)/60 transition-colors cursor-pointer group"
         >
-          <Plus size={13} /> Add Set
+          <span className="w-full py-2 bg-(--surface2) group-hover:bg-white/10 chamfer-tl-sm font-mono text-[11px] font-bold uppercase tracking-wider text-(--muted) group-hover:text-(--text) flex items-center justify-center gap-1.5 transition-colors">
+            <Plus size={13} /> Add Set
+          </span>
         </button>
       </Card>
     </Reorder.Item>
@@ -441,17 +474,19 @@ function SetRow({
   set,
   index,
   previousSet,
+  isPR,
   onCompleted,
 }: {
   set: WorkoutSet
   index: number
   previousSet?: WorkoutSet
-  onCompleted: () => void
+  isPR: boolean
+  onCompleted: (completedSet: WorkoutSet) => void
 }) {
   const toggleComplete = async () => {
     const next = !set.completed
     await updateSet(set.id!, { completed: next })
-    if (next) onCompleted()
+    if (next) onCompleted({ ...set, completed: true })
   }
 
   const prevLabel =
@@ -473,8 +508,17 @@ function SetRow({
         onChange={(type) => void updateSet(set.id!, { type })}
       />
 
-      <span className="text-[11px] sm:text-xs font-mono text-(--muted) truncate px-0.5 sm:px-1 tabular-nums">
-        {prevLabel}
+      <span className="text-[11px] sm:text-xs font-mono text-(--muted) truncate px-0.5 sm:px-1 tabular-nums flex items-center gap-1">
+        <span className="truncate">{prevLabel}</span>
+        {isPR && (
+          <span
+            className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-xs bg-(--accent) text-[#131415] text-[9px] font-bold uppercase tracking-wider shrink-0"
+            title="New Personal Record (e1RM)"
+          >
+            <Trophy size={9} strokeWidth={2.5} />
+            PR
+          </span>
+        )}
       </span>
 
       <input
@@ -579,28 +623,37 @@ function SetTypePicker({
                   onChange(opt)
                   setOpen(false)
                 }}
-                className={`w-full flex items-center gap-3 p-3 text-left chamfer-tl-sm border transition-colors cursor-pointer ${
+                className={`w-full p-px chamfer-tl-sm text-left transition-colors cursor-pointer ${
                   isSelected
-                    ? 'bg-(--accent-dim) border-(--accent)'
-                    : 'bg-(--surface2) border-(--border) hover:border-(--accent)/60'
+                    ? 'bg-(--accent)'
+                    : 'bg-(--border) hover:bg-(--accent)/60'
                 }`}
               >
                 <span
-                  className={`w-9 h-9 rounded-xs bg-(--surface) border border-(--border) font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums ${m.colorClass}`}
+                  className={`w-full flex items-center gap-3 p-3 chamfer-tl-sm transition-colors ${
+                    isSelected ? 'bg-(--surface2)' : 'bg-(--surface2)'
+                  }`}
                 >
-                  {m.short || String(index + 1).padStart(2, '0')}
+                  {isSelected && (
+                    <span className="sr-only">Selected: </span>
+                  )}
+                  <span
+                    className={`w-9 h-9 rounded-xs bg-(--surface) border border-(--border) font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums ${m.colorClass}`}
+                  >
+                    {m.short || String(index + 1).padStart(2, '0')}
+                  </span>
+                  <span className="min-w-0 flex-1 block">
+                    <span className="block text-sm font-bold uppercase tracking-wide text-(--text)">
+                      {m.label}
+                    </span>
+                    <span className="block text-xs text-(--muted) leading-snug">
+                      {SET_TYPE_DESCRIPTIONS[opt]}
+                    </span>
+                  </span>
+                  {isSelected && (
+                    <Check size={16} className="text-(--accent) shrink-0" strokeWidth={2.8} />
+                  )}
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-bold uppercase tracking-wide text-(--text)">
-                    {m.label}
-                  </div>
-                  <div className="text-xs text-(--muted) leading-snug">
-                    {SET_TYPE_DESCRIPTIONS[opt]}
-                  </div>
-                </div>
-                {isSelected && (
-                  <Check size={16} className="text-(--accent) shrink-0" strokeWidth={2.8} />
-                )}
               </button>
             )
           })}
@@ -692,13 +745,21 @@ function RpePicker({
                               onChange(opt)
                               setOpen(false)
                             }}
-                            className={`shrink-0 snap-center min-w-[48px] h-11 px-3 font-mono text-sm font-bold tabular-nums chamfer-tl-sm transition-colors cursor-pointer ${
+                            className={`shrink-0 snap-center min-w-[48px] h-11 p-px chamfer-tl-sm transition-colors cursor-pointer ${
                               isSelected
-                                ? 'bg-(--accent) text-[#131415]'
-                                : 'bg-(--surface2) border border-(--border) text-(--text) hover:border-(--accent)/60'
+                                ? 'bg-(--accent)'
+                                : 'bg-(--border) hover:bg-(--accent)/60'
                             }`}
                           >
-                            {opt ?? '—'}
+                            <span
+                              className={`w-full h-full px-3 flex items-center justify-center font-mono text-sm font-bold tabular-nums chamfer-tl-sm transition-colors ${
+                                isSelected
+                                  ? 'bg-(--accent) text-[#131415]'
+                                  : 'bg-(--surface2) text-(--text)'
+                              }`}
+                            >
+                              {opt ?? '—'}
+                            </span>
                           </button>
                         )
                       })}

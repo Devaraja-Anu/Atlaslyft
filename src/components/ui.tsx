@@ -63,15 +63,17 @@ export function Btn({
 export function Card({
   children,
   className = '',
+  outerClassName = '',
   accentLeft = false,
 }: {
   children: ReactNode
   className?: string
+  outerClassName?: string
   accentLeft?: boolean
 }) {
   return (
     <div
-      className={`relative bg-(--border) p-px chamfer-tl ${accentLeft ? 'border-l-[3px] border-l-(--accent)' : ''}`}
+      className={`relative bg-(--border) p-px chamfer-tl ${accentLeft ? 'border-l-[3px] border-l-(--accent)' : ''} ${outerClassName}`}
     >
       <div className={`bg-(--surface) chamfer-tl p-4 ${className}`}>{children}</div>
     </div>

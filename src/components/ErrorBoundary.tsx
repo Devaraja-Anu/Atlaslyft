@@ -43,9 +43,11 @@ export default class ErrorBoundary extends Component<Props, State> {
           </button>
           <button
             onClick={() => void exportJSON()}
-            className="px-4 py-2.5 chamfer-tl-sm bg-(--surface2) border border-(--border) text-(--text) font-mono font-bold uppercase tracking-wider text-xs cursor-pointer"
+            className="p-px chamfer-tl-sm bg-(--border) hover:bg-(--accent)/60 transition-colors cursor-pointer"
           >
-            Export Backup
+            <span className="block px-4 py-2.5 chamfer-tl-sm bg-(--surface2) text-(--text) font-mono font-bold uppercase tracking-wider text-xs">
+              Export Backup
+            </span>
           </button>
         </div>
       </div>

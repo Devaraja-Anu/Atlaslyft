@@ -1,67 +1,26 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { format } from 'date-fns'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Calendar, ChevronDown, ChevronUp, Clock, Dumbbell } from 'lucide-react'
+import { Calendar, ChevronDown, ChevronUp, Clock, Dumbbell, Trophy } from 'lucide-react'
 import {
   calcAverageWorkingRPE,
   calcSetVolume,
-  db,
-  deletedExerciseFallback,
+  evaluateWorkoutPRs,
+  getCompletedWorkoutsHydrated,
   getSettings,
 } from '../db/db'
 import { Card, EmptyState, TelemetryHeader } from '../components/ui'
-import type { Exercise, HydratedWorkout, HydratedWorkoutExercise, WorkoutSet } from '../types'
+import type { HydratedWorkout } from '../types'
 
 export default function HistoryPage() {
   const settings = useLiveQuery(() => getSettings(), [])
   const unit = settings?.unit ?? 'kg'
 
-  const workouts = useLiveQuery<HydratedWorkout[]>(async () => {
-    const completed = await db.workouts.where('status').equals('completed').toArray()
-    if (completed.length === 0) return []
-    completed.sort((a, b) => b.startedAt - a.startedAt)
+  const workoutsQuery = useLiveQuery(() => getCompletedWorkoutsHydrated(), [])
 
-    const wIds = completed.map((w) => w.id!).filter(Boolean)
-    const wes = await db.workoutExercises.where('workoutId').anyOf(wIds).toArray()
-    const weIds = wes.map((we) => we.id!).filter(Boolean)
-    const exIds = [...new Set(wes.map((we) => we.exerciseId))]
-
-    const [exList, allSets] = await Promise.all([
-      exIds.length ? db.exercises.bulkGet(exIds) : Promise.resolve([]),
-      weIds.length ? db.sets.where('workoutExerciseId').anyOf(weIds).toArray() : Promise.resolve([]),
-    ])
-
-    const exMap = new Map<number, Exercise>()
-    for (const ex of exList) {
-      if (ex?.id != null) exMap.set(ex.id, ex)
-    }
-
-    const setsByWe = new Map<number, WorkoutSet[]>()
-    for (const s of allSets) {
-      const arr = setsByWe.get(s.workoutExerciseId)
-      if (arr) arr.push(s)
-      else setsByWe.set(s.workoutExerciseId, [s])
-    }
-
-    const wesByW = new Map<number, HydratedWorkoutExercise[]>()
-    for (const we of wes) {
-      const hydrated: HydratedWorkoutExercise = {
-        ...we,
-        exercise: exMap.get(we.exerciseId) ?? deletedExerciseFallback(we.exerciseId),
-        sets: (setsByWe.get(we.id!) ?? []).sort((a, b) => a.order - b.order),
-        previousSets: [],
-      }
-      const arr = wesByW.get(we.workoutId)
-      if (arr) arr.push(hydrated)
-      else wesByW.set(we.workoutId, [hydrated])
-    }
-
-    return completed.map((w) => ({
-      ...w,
-      exercises: (wesByW.get(w.id!) ?? []).sort((a, b) => a.order - b.order),
-    }))
-  }, []) ?? []
+  const workouts = useMemo(() => workoutsQuery ?? [], [workoutsQuery])
+  const prSetsByWorkout = useMemo(() => evaluateWorkoutPRs(workouts), [workouts])
 
   return (
     <div className="min-h-dvh pb-28">
@@ -79,14 +38,31 @@ export default function HistoryPage() {
             subtitle="Start a workout from the Workout tab and tap Finish to save it here."
           />
         ) : (
-          workouts.map((w) => <HistoryCard key={w.id} workout={w} unit={unit} />)
+          workouts.map((w) => (
+            <HistoryCard
+              key={w.id}
+              workout={w}
+              unit={unit}
+              prSetIds={prSetsByWorkout.get(w.id!) ?? EMPTY_SET}
+            />
+          ))
         )}
       </div>
     </div>
   )
 }
 
-function HistoryCard({ workout, unit }: { workout: HydratedWorkout; unit: string }) {
+const EMPTY_SET = new Set<number>()
+
+function HistoryCard({
+  workout,
+  unit,
+  prSetIds,
+}: {
+  workout: HydratedWorkout
+  unit: string
+  prSetIds: Set<number>
+}) {
   const [open, setOpen] = useState(false)
 
   const durationMin = workout.finishedAt
@@ -116,6 +92,11 @@ function HistoryCard({ workout, unit }: { workout: HydratedWorkout; unit: string
             <span className="inline-flex items-center gap-1">
               <Dumbbell size={11} /> {Math.round(totalVol).toLocaleString()} {unit}
             </span>
+            {prSetIds.size > 0 && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-xs bg-(--accent)/15 border border-(--accent)/40 text-(--accent) font-bold">
+                <Trophy size={10} /> {prSetIds.size} PR{prSetIds.size > 1 ? 's' : ''}
+              </span>
+            )}
           </div>
         </div>
         {open ? <ChevronUp size={18} className="text-(--muted)" /> : <ChevronDown size={18} className="text-(--muted)" />}
@@ -144,16 +125,28 @@ function HistoryCard({ workout, unit }: { workout: HydratedWorkout; unit: string
                     </div>
                     {ex.notes && <p className="text-xs text-(--muted) italic mt-0.5">{ex.notes}</p>}
                     <div className="mt-1 flex flex-wrap gap-1.5">
-                      {completed.map((s, idx) => (
-                        <span
-                          key={s.id}
-                          className="text-xs font-mono bg-(--surface2) border border-(--border) px-2 py-0.5 rounded-xs text-(--text) tabular-nums"
-                        >
-                          {idx + 1}: {s.weight ?? 0}
-                          {unit} × {s.reps ?? 0}
-                          {s.rpe ? ` @${s.rpe}` : ''}
-                        </span>
-                      ))}
+                      {completed.map((s, idx) => {
+                        const isPR = s.id != null && prSetIds.has(s.id)
+                        return (
+                          <span
+                            key={s.id}
+                            className={`inline-flex items-center gap-1 text-xs font-mono px-2 py-0.5 rounded-xs tabular-nums border ${
+                              isPR
+                                ? 'bg-(--accent-dim) border-(--accent)/60 text-(--text)'
+                                : 'bg-(--surface2) border-(--border) text-(--text)'
+                            }`}
+                          >
+                            {idx + 1}: {s.weight ?? 0}
+                            {unit} × {s.reps ?? 0}
+                            {s.rpe ? ` @${s.rpe}` : ''}
+                            {isPR && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-(--accent) ml-0.5">
+                                <Trophy size={9} /> PR
+                              </span>
+                            )}
+                          </span>
+                        )
+                      })}
                     </div>
                   </div>
                 )

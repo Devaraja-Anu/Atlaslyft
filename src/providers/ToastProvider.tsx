@@ -29,9 +29,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               initial={{ opacity: 0, y: -12, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -12, scale: 0.96 }}
-              className="bg-(--surface2) border border-(--border) border-l-[3px] border-l-(--accent) text-(--text) font-mono text-xs uppercase tracking-wider px-4 py-2.5 chamfer-tl-sm shadow-xl text-center"
+              className="bg-(--border) p-px chamfer-tl-sm shadow-xl"
             >
-              {t.message}
+              <div className="bg-(--surface2) border-l-[3px] border-l-(--accent) text-(--text) font-mono text-xs uppercase tracking-wider px-4 py-2.5 chamfer-tl-sm text-center">
+                {t.message}
+              </div>
             </motion.div>
           ))}
         </AnimatePresence>

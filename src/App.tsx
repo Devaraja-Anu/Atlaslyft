@@ -4,6 +4,7 @@ import { ensureSeeded } from './db/db'
 import ActiveWorkoutMiniBar from './components/ActiveWorkoutMiniBar'
 import BottomNav from './components/BottomNav'
 import ErrorBoundary from './components/ErrorBoundary'
+import UpdatePrompt from './components/UpdatePrompt'
 import { ToastProvider } from './providers/ToastProvider'
 import { WorkoutUIProvider } from './providers/WorkoutUIProvider'
 
@@ -50,6 +51,7 @@ export default function App() {
             </Suspense>
           </ErrorBoundary>
           <ActiveWorkoutMiniBar />
+          <UpdatePrompt />
           <BottomNav />
         </WorkoutUIProvider>
       </ToastProvider>

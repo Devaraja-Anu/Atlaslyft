@@ -104,10 +104,17 @@ export interface AppSettings {
   defaultRestSeconds: number
 }
 
+export interface ExercisePRBaseline {
+  hasHistory: boolean
+  bestE1RM: number
+  bestRepsAtZeroWeight: number
+}
+
 export interface HydratedWorkoutExercise extends WorkoutExercise {
   exercise: Exercise
   sets: WorkoutSet[]
   previousSets: WorkoutSet[]
+  previousPR?: ExercisePRBaseline
 }
 
 export interface HydratedWorkout extends Workout {
