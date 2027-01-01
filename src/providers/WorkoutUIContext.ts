@@ -1,6 +1,6 @@
 import { createContext } from 'react'
 import type { RestTimerState } from '../hooks/useRestTimer'
-import type { RoutineExercise } from '../types'
+import type { RoutineExercise, WorkoutSummaryData } from '../types'
 
 export interface PendingRoutineUpdate {
   routineId: number
@@ -13,6 +13,7 @@ export interface WorkoutUIContextValue {
   setMinimized: (value: boolean) => void
   restTimer: RestTimerState
   promptRoutineUpdate: (payload: PendingRoutineUpdate) => void
+  showWorkoutSummary: (summary: WorkoutSummaryData) => void
 }
 
 export const WorkoutUIContext = createContext<WorkoutUIContextValue | null>(null)

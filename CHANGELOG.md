@@ -1,5 +1,13 @@
 # Changelog
 
+## 2027-01-01 — Post-Workout Summary, Share Card & Feature Matrix
+
+### Added
+- **Post-Workout Summary Modal (`src/components/WorkoutSummaryModal.tsx`, `src/providers/WorkoutUIProvider.tsx`, `src/providers/WorkoutUIContext.ts`, `src/components/ActiveWorkout.tsx`, `src/db/db.ts`, `src/types.ts`, `src/db/db.test.ts`)**: Added `computeWorkoutSummary`, `getPostWorkoutContext`, and `WorkoutSummaryModal` displayed on workout finish (sequenced before any routine-update prompt) showing total workouts completed, duration, volume moved with previous-session delta, sets & total reps, Average Working RPE, Top Set highlight, e1RM/bodyweight PRs, weekly streak & workouts-this-week, and muscle group focus with set counts and percentage share.
+- **Session Feel Rating (`src/types.ts`, `src/db/db.ts`, `src/components/WorkoutSummaryModal.tsx`, `src/pages/HistoryPage.tsx`)**: Added 1-tap post-workout `Easy` / `Solid` / `Brutal` rating persisted via `updateWorkoutRating` and displayed as a badge on `HistoryPage`.
+- **Shareable Workout Card (`src/lib/shareCard.ts`, `src/components/WorkoutSummaryModal.tsx`)**: Added zero-dependency HTML5 `<canvas>` PNG card renderer (`renderWorkoutShareCard`, `shareOrDownloadWorkoutCard`) with Web Share API support and PNG download fallback.
+- **Feature Comparison Matrix (`FEATURES.md`)**: Documented implemented Atlaslyft features alongside common paid-app capabilities.
+
 ## 2026-12-31 — PR Tracking & Expanded Stats Analytics
 
 ### Added

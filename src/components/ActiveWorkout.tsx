@@ -10,12 +10,14 @@ import {
   calcAverageWorkingRPE,
   calcE1RM,
   calcWorkoutCompletion,
+  computeWorkoutSummary,
   db,
   deleteSetAndReorder,
   discardWorkout,
   doesSetBeatPR,
   findWorkoutExercisePRSetId,
   finishWorkout,
+  getPostWorkoutContext,
   getSettings,
   hasRoutineChanged,
   hydrateWorkout,
@@ -39,7 +41,7 @@ const REST_PRESETS = [60, 90, 120, 180]
 
 export default function ActiveWorkout({ workout }: { workout: Workout }) {
   const toast = useToast()
-  const { restTimer, setMinimized, promptRoutineUpdate } = useWorkoutUI()
+  const { restTimer, setMinimized, promptRoutineUpdate, showWorkoutSummary } = useWorkoutUI()
   const { formatted: elapsed } = useWorkoutTimer(true, workout.startedAt)
 
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -99,10 +101,23 @@ export default function ActiveWorkout({ workout }: { workout: Workout }) {
       }
     }
 
-    await finishWorkout(workout.id!)
+    const finishedAt = await finishWorkout(workout.id!)
+    const context = await getPostWorkoutContext(workout)
+    const summary = computeWorkoutSummary({
+      workout,
+      exercises,
+      finishedAt,
+      totalWorkoutsCompleted: context.totalWorkoutsCompleted,
+      weeklyStreak: context.weeklyStreak,
+      workoutsThisWeek: context.workoutsThisWeek,
+      previousSessionVolume: context.previousSessionVolume,
+      unit,
+    })
+
     restTimer.skip()
     setMinimized(false)
     toast('Workout saved to History')
+    showWorkoutSummary(summary)
 
     if (routineUpdatePayload) {
       promptRoutineUpdate(routineUpdatePayload)

@@ -1,13 +1,18 @@
 import { useState, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../components/ui'
-import { updateRoutineExercises } from '../db/db'
+import WorkoutSummaryModal from '../components/WorkoutSummaryModal'
+import { updateRoutineExercises, updateWorkoutRating } from '../db/db'
 import { useRestTimer } from '../hooks/useRestTimer'
 import { useToast } from '../hooks/useToast'
+import type { WorkoutRating, WorkoutSummaryData } from '../types'
 import { WorkoutUIContext, type PendingRoutineUpdate } from './WorkoutUIContext'
 
 export function WorkoutUIProvider({ children }: { children: ReactNode }) {
   const toast = useToast()
+  const navigate = useNavigate()
   const [minimized, setMinimized] = useState(false)
+  const [workoutSummary, setWorkoutSummary] = useState<WorkoutSummaryData | null>(null)
   const [pendingRoutineUpdate, setPendingRoutineUpdate] = useState<PendingRoutineUpdate | null>(
     null,
   )
@@ -20,6 +25,12 @@ export function WorkoutUIProvider({ children }: { children: ReactNode }) {
     setPendingRoutineUpdate(null)
   }
 
+  const handleRateWorkout = async (rating: WorkoutRating | null) => {
+    if (!workoutSummary) return
+    await updateWorkoutRating(workoutSummary.workoutId, rating)
+    setWorkoutSummary((prev) => (prev ? { ...prev, rating } : null))
+  }
+
   return (
     <WorkoutUIContext.Provider
       value={{
@@ -27,11 +38,21 @@ export function WorkoutUIProvider({ children }: { children: ReactNode }) {
         setMinimized,
         restTimer,
         promptRoutineUpdate: setPendingRoutineUpdate,
+        showWorkoutSummary: setWorkoutSummary,
       }}
     >
       {children}
+      <WorkoutSummaryModal
+        summary={workoutSummary}
+        onRate={(rating) => void handleRateWorkout(rating)}
+        onClose={() => setWorkoutSummary(null)}
+        onViewHistory={() => {
+          setWorkoutSummary(null)
+          navigate('/history')
+        }}
+      />
       <ConfirmDialog
-        open={pendingRoutineUpdate !== null}
+        open={pendingRoutineUpdate !== null && workoutSummary === null}
         onClose={() => setPendingRoutineUpdate(null)}
         onConfirm={() => void handleConfirmRoutineUpdate()}
         title="Update Program?"

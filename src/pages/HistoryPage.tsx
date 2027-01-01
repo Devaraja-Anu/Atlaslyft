@@ -97,6 +97,11 @@ function HistoryCard({
                 <Trophy size={10} /> {prSetIds.size} PR{prSetIds.size > 1 ? 's' : ''}
               </span>
             )}
+            {workout.rating && (
+              <span className="px-1.5 py-0.5 rounded-xs bg-(--surface-2) border border-(--border) text-(--muted) uppercase">
+                {workout.rating}
+              </span>
+            )}
           </div>
         </div>
         {open ? <ChevronUp size={18} className="text-(--muted)" /> : <ChevronDown size={18} className="text-(--muted)" />}

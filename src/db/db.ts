@@ -14,9 +14,15 @@ import type {
   Routine,
   RoutineExercise,
   SetType,
+  WeightUnit,
   Workout,
   WorkoutExercise,
+  WorkoutRating,
   WorkoutSet,
+  WorkoutSummaryData,
+  WorkoutSummaryMuscle,
+  WorkoutSummaryPR,
+  WorkoutSummaryTopSet,
 } from '../types'
 import { SEED_EXERCISES, SEED_ROUTINES } from './seed'
 
@@ -234,11 +240,66 @@ export async function startWorkoutFromRoutine(routineId: number): Promise<Workou
   return (await db.workouts.get(workoutId))!
 }
 
-export async function finishWorkout(workoutId: number): Promise<void> {
+export async function finishWorkout(workoutId: number): Promise<number> {
+  const finishedAt = Date.now()
   await db.workouts.update(workoutId, {
     status: 'completed',
-    finishedAt: Date.now(),
+    finishedAt,
   })
+  return finishedAt
+}
+
+export async function getCompletedWorkoutCount(): Promise<number> {
+  return db.workouts.where('status').equals('completed').count()
+}
+
+export async function updateWorkoutRating(
+  workoutId: number,
+  rating: WorkoutRating | null,
+): Promise<void> {
+  await db.workouts.update(workoutId, { rating })
+}
+
+export async function getPostWorkoutContext(workout: Workout): Promise<{
+  totalWorkoutsCompleted: number
+  weeklyStreak: number
+  workoutsThisWeek: number
+  previousSessionVolume: number | null
+}> {
+  const completed = await db.workouts.where('status').equals('completed').toArray()
+  const totalWorkoutsCompleted = completed.length
+  const now = Date.now()
+  const weeklyStreak = calcWeeklyStreak(completed, now)
+  const weekStartMs = startOfWeek(now, { weekStartsOn: 1 }).getTime()
+  const workoutsThisWeek = completed.filter((w) => w.startedAt >= weekStartMs).length
+
+  const normalizedName = workout.name.trim().toLowerCase()
+  const prior = completed
+    .filter((w) => {
+      if (w.id === workout.id || w.startedAt >= workout.startedAt) return false
+      if (workout.routineId != null) return w.routineId === workout.routineId
+      return w.name.trim().toLowerCase() === normalizedName
+    })
+    .sort((a, b) => b.startedAt - a.startedAt)[0]
+
+  let previousSessionVolume: number | null = null
+  if (prior?.id != null) {
+    const wes = await db.workoutExercises.where('workoutId').equals(prior.id).toArray()
+    const weIds = wes.map((we) => we.id!).filter(Boolean)
+    if (weIds.length > 0) {
+      const sets = await db.sets.where('workoutExerciseId').anyOf(weIds).toArray()
+      previousSessionVolume = sets.reduce((sum, s) => sum + calcSetVolume(s), 0)
+    } else {
+      previousSessionVolume = 0
+    }
+  }
+
+  return {
+    totalWorkoutsCompleted,
+    weeklyStreak,
+    workoutsThisWeek,
+    previousSessionVolume,
+  }
 }
 
 export async function discardWorkout(workoutId: number): Promise<void> {
@@ -901,4 +962,119 @@ export function getLocalDateString(d = new Date()): string {
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${day}`
+}
+
+/**
+ * Compute a post-workout summary from a finished workout and its hydrated exercises.
+ */
+export function computeWorkoutSummary(params: {
+  workout: Workout
+  exercises: HydratedWorkoutExercise[]
+  finishedAt: number
+  totalWorkoutsCompleted: number
+  weeklyStreak?: number
+  workoutsThisWeek?: number
+  previousSessionVolume?: number | null
+  unit: WeightUnit
+}): WorkoutSummaryData {
+  const {
+    workout,
+    exercises,
+    finishedAt,
+    totalWorkoutsCompleted,
+    weeklyStreak = 0,
+    workoutsThisWeek = 1,
+    previousSessionVolume = null,
+    unit,
+  } = params
+  const durationMinutes = Math.max(1, Math.round((finishedAt - workout.startedAt) / 60000))
+  const allSets = exercises.flatMap((ex) => ex.sets)
+  const totalVolume = allSets.reduce((sum, s) => sum + calcSetVolume(s), 0)
+  const totalReps = allSets.reduce((sum, s) => sum + (s.completed ? (s.reps ?? 0) : 0), 0)
+  const completion = calcWorkoutCompletion(exercises)
+  const averageWorkingRPE = calcAverageWorkingRPE(allSets)
+
+  const prs: WorkoutSummaryPR[] = []
+  const muscleCounts = new Map<MuscleCategory, number>()
+  let topSet: WorkoutSummaryTopSet | null = null
+
+  for (const ex of exercises) {
+    const prSetId = findWorkoutExercisePRSetId(ex.sets, ex.previousPR)
+    if (prSetId != null) {
+      const prSet = ex.sets.find((s) => s.id === prSetId)
+      if (prSet) {
+        const weight = prSet.weight ?? 0
+        const reps = prSet.reps ?? 0
+        prs.push({
+          exerciseId: ex.exerciseId,
+          exerciseName: ex.exercise.name,
+          weight,
+          reps,
+          e1rm: calcE1RM(weight, reps),
+          isBodyweightRepPR: weight === 0,
+        })
+      }
+    }
+
+    for (const s of ex.sets) {
+      if (!s.completed || s.type === 'warmup') continue
+      const weight = s.weight ?? 0
+      const reps = s.reps ?? 0
+      if (reps <= 0 && weight <= 0) continue
+      const e1rm = calcE1RM(weight, reps)
+      const isBetter =
+        !topSet ||
+        e1rm > topSet.e1rm ||
+        (e1rm === topSet.e1rm && weight > topSet.weight) ||
+        (e1rm === topSet.e1rm && weight === topSet.weight && reps > topSet.reps)
+      if (isBetter) {
+        topSet = {
+          exerciseName: ex.exercise.name,
+          weight,
+          reps,
+          e1rm,
+          isBodyweight: weight === 0,
+        }
+      }
+    }
+
+    const completedExSets = ex.sets.filter((s) => s.completed).length
+    if (completedExSets > 0) {
+      const cat = MUSCLE_TO_CATEGORY[ex.exercise.primaryMuscle] ?? 'cardio_other'
+      muscleCounts.set(cat, (muscleCounts.get(cat) ?? 0) + completedExSets)
+    }
+  }
+
+  const totalMuscleSets = Array.from(muscleCounts.values()).reduce((sum, n) => sum + n, 0)
+  const musclesFocused: WorkoutSummaryMuscle[] = Array.from(muscleCounts.entries())
+    .map(([category, sets]) => ({
+      category,
+      label: MUSCLE_CATEGORY_LABELS[category],
+      sets,
+      percentage: totalMuscleSets > 0 ? Math.round((sets / totalMuscleSets) * 100) : 0,
+    }))
+    .sort((a, b) => b.sets - a.sets || a.label.localeCompare(b.label))
+
+  return {
+    workoutId: workout.id ?? 0,
+    workoutName: workout.name,
+    startedAt: workout.startedAt,
+    finishedAt,
+    durationMinutes,
+    totalWorkoutsCompleted,
+    weeklyStreak,
+    workoutsThisWeek,
+    totalVolume,
+    previousSessionVolume,
+    totalReps,
+    completedSets: completion.completedSets,
+    totalSets: completion.totalSets,
+    exerciseCount: exercises.length,
+    averageWorkingRPE,
+    topSet,
+    prs,
+    musclesFocused,
+    unit,
+    rating: workout.rating ?? null,
+  }
 }

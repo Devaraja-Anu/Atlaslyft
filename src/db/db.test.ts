@@ -10,12 +10,14 @@ import {
   calcWeeklyStreak,
   calcWeeklyVolumeSeries,
   calcWorkoutCompletion,
+  computeWorkoutSummary,
   db,
   discardWorkout,
   ensureSeeded,
   evaluateWorkoutPRs,
   findWorkoutExercisePRSetId,
   finishWorkout,
+  getPostWorkoutContext,
   getPreviousExerciseSets,
   getPR,
   hasRoutineChanged,
@@ -26,6 +28,7 @@ import {
   startWorkoutFromRoutine,
   updateRoutineExercises,
   updateSet,
+  updateWorkoutRating,
 } from './db'
 import { exportAllData } from './db'
 import { clearWorkoutHistory, seedSampleHistory } from './seedHistory'
@@ -275,5 +278,70 @@ describe('AtlaslyftDB', () => {
     const muscles = calcMuscleSetDistribution([hydrated], 7, now)
     const chest = muscles.find((m) => m.category === 'chest')!
     expect(chest.sets).toBe(1) // warmup excluded from working sets
+  })
+
+  it('computes post-workout summary with PRs, volume delta, top set, streak, rating, and muscle percentages', async () => {
+    const allEx = await db.exercises.toArray()
+    const chestEx = allEx.find((e) => e.primaryMuscle === 'chest')!
+    const backEx = allEx.find((e) => e.primaryMuscle === 'lats')!
+
+    // Prior completed workout with same name to establish PR baseline and previous volume
+    const w1 = await startEmptyWorkout('Upper Power')
+    await db.workouts.update(w1.id!, { startedAt: Date.now() - 2 * 86400000 })
+    const we1 = await addExerciseToWorkout(w1.id!, chestEx.id!, 1)
+    const s1 = await db.sets.where('workoutExerciseId').equals(we1.id!).sortBy('order')
+    await updateSet(s1[0].id!, { weight: 80, reps: 5, rpe: 8, completed: true })
+    await finishWorkout(w1.id!)
+
+    // Second workout beats chest PR, logs back sets, and has 1 incomplete set
+    const startMs = Date.now() - 45 * 60000
+    const w2 = await startEmptyWorkout('Upper Power')
+    await db.workouts.update(w2.id!, { startedAt: startMs })
+    const we2Chest = await addExerciseToWorkout(w2.id!, chestEx.id!, 2)
+    const we2Back = await addExerciseToWorkout(w2.id!, backEx.id!, 1)
+
+    const chestSets = await db.sets.where('workoutExerciseId').equals(we2Chest.id!).sortBy('order')
+    await updateSet(chestSets[0].id!, { weight: 100, reps: 5, rpe: 9, completed: true })
+    await updateSet(chestSets[1].id!, { weight: 90, reps: 5, rpe: 8, completed: false })
+
+    const backSets = await db.sets.where('workoutExerciseId').equals(we2Back.id!).sortBy('order')
+    await updateSet(backSets[0].id!, { weight: 60, reps: 10, rpe: 8, completed: true })
+
+    const hydrated = await hydrateWorkout((await db.workouts.get(w2.id!))!)
+    const finishedAt = await finishWorkout(w2.id!)
+    const context = await getPostWorkoutContext(hydrated)
+
+    const summary = computeWorkoutSummary({
+      workout: hydrated,
+      exercises: hydrated.exercises,
+      finishedAt,
+      totalWorkoutsCompleted: context.totalWorkoutsCompleted,
+      weeklyStreak: context.weeklyStreak,
+      workoutsThisWeek: context.workoutsThisWeek,
+      previousSessionVolume: context.previousSessionVolume,
+      unit: 'kg',
+    })
+
+    expect(summary.totalWorkoutsCompleted).toBe(2)
+    expect(summary.weeklyStreak).toBeGreaterThanOrEqual(1)
+    expect(summary.workoutsThisWeek).toBeGreaterThanOrEqual(1)
+    expect(summary.durationMinutes).toBeGreaterThanOrEqual(45)
+    expect(summary.totalVolume).toBe(100 * 5 + 60 * 10)
+    expect(summary.previousSessionVolume).toBe(80 * 5)
+    expect(summary.totalReps).toBe(15)
+    expect(summary.completedSets).toBe(2)
+    expect(summary.totalSets).toBe(3)
+    expect(summary.exerciseCount).toBe(2)
+    expect(summary.averageWorkingRPE).toBe(8.5)
+    expect(summary.topSet?.exerciseName).toBe(chestEx.name)
+    expect(summary.topSet?.weight).toBe(100)
+    expect(summary.prs).toHaveLength(1)
+    expect(summary.prs[0].exerciseName).toBe(chestEx.name)
+    expect(summary.musclesFocused.map((m) => m.category)).toEqual(['back', 'chest'])
+    expect(summary.musclesFocused.map((m) => m.percentage)).toEqual([50, 50])
+
+    await updateWorkoutRating(w2.id!, 'solid')
+    const updated = await db.workouts.get(w2.id!)
+    expect(updated?.rating).toBe('solid')
   })
 })

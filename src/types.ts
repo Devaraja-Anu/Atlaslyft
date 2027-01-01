@@ -39,6 +39,7 @@ export type Equipment =
 export type WeightUnit = 'kg' | 'lbs'
 export type SetType = 'normal' | 'warmup' | 'drop' | 'failure'
 export type WorkoutStatus = 'active' | 'completed'
+export type WorkoutRating = 'easy' | 'solid' | 'brutal'
 
 export interface Exercise {
   id?: number
@@ -57,6 +58,7 @@ export interface Workout {
   routineId: number | null
   startedAt: number
   finishedAt: number | null
+  rating?: WorkoutRating | null
 }
 
 export interface WorkoutExercise {
@@ -125,4 +127,51 @@ export interface PRData {
   bestWeight: number
   bestVolume: number
   bestE1RM: number
+}
+
+export interface WorkoutSummaryPR {
+  exerciseId: number
+  exerciseName: string
+  weight: number
+  reps: number
+  e1rm: number
+  isBodyweightRepPR: boolean
+}
+
+export interface WorkoutSummaryMuscle {
+  category: MuscleCategory
+  label: string
+  sets: number
+  percentage: number
+}
+
+export interface WorkoutSummaryTopSet {
+  exerciseName: string
+  weight: number
+  reps: number
+  e1rm: number
+  isBodyweight: boolean
+}
+
+export interface WorkoutSummaryData {
+  workoutId: number
+  workoutName: string
+  startedAt: number
+  finishedAt: number
+  durationMinutes: number
+  totalWorkoutsCompleted: number
+  weeklyStreak: number
+  workoutsThisWeek: number
+  totalVolume: number
+  previousSessionVolume: number | null
+  totalReps: number
+  completedSets: number
+  totalSets: number
+  exerciseCount: number
+  averageWorkingRPE: number | null
+  topSet: WorkoutSummaryTopSet | null
+  prs: WorkoutSummaryPR[]
+  musclesFocused: WorkoutSummaryMuscle[]
+  unit: WeightUnit
+  rating: WorkoutRating | null
 }
